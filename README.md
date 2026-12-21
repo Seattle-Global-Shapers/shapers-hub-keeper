@@ -114,8 +114,11 @@ npm run test:db
    next update, does.)
 3. **Cloudflare Pages**: create a project from this GitHub repository, with build command
    `npm run build` and output folder `dist`. Add the environment variables
-   `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (Supabase > Project Settings > API Keys;
-   both are safe in the browser). Under Custom domains, add `hubkeeper.org`. It's already on
+   `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (Supabase > Project Settings > API Keys),
+   and `VITE_GOOGLE_CLIENT_ID` (the Google client's ID). All three are safe in the browser.
+   With the Google client ID set, the site uses Google's own sign-in button, so Google's window
+   names hubkeeper.org rather than the Supabase address. Without it, sign-in still works through
+   a redirect. Under Custom domains, add `hubkeeper.org`. It's already on
    Cloudflare, so the DNS record is set up for you.
 4. **First global admin**: register the first hub on the live site, then in the Supabase SQL
    editor run `insert into admins select id from auth.users where email = '<that hub email>';`
