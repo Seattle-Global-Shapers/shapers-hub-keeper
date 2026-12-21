@@ -245,7 +245,7 @@ VIEWS.welcome = () => {
       <li>${svg('documents')}Document cabinet</li><li>${svg('messages')}Hub messaging</li>
     </ul>
     <div class="cta"><a class="btn" href="#login">Sign in</a><a class="btn ghost" href="#register">Register your hub</a></div>
-    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account.</small>
+    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account. <a href="/privacy.html">Privacy policy</a></small>
   </section>
   <section class="art" aria-hidden="true">
     <div class="mock">
