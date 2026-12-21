@@ -1,0 +1,21 @@
+{
+  "name": "hubkeeper",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Hubkeeper: members, attendance, projects, calendar, documents and messages for Global Shapers hubs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "db:start": "npx supabase start",
+    "db:reset": "npx supabase db reset",
+    "test:db": "node tests/rls.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.0.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

@@ -1,0 +1,180 @@
+// Hubkeeper data layer: reads a hub's data from Supabase into the shape the pages use,
+// and writes each change back. The database's row-level security decides what an account can see.
+import { createClient } from '@supabase/supabase-js';
+
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+export const configured = Boolean(url && key);
+export const sb = configured ? createClient(url, key, { auth: { flowType: 'pkce' } }) : null;
+
+export const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
+const nul = v => (v === '' || v === undefined ? null : v);
+const str = v => v ?? '';
+const hm = t => (t ? t.slice(0, 5) : '');
+const pad = n => String(n).padStart(2, '0');
+// Timestamps as local "YYYY-MM-DDTHH:MM", the format the pages display
+export const localStamp = ts => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+function must({ data, error }) { if (error) throw error; return data; }
+
+/* ---------- Session and hub ---------- */
+
+export async function whoAmI() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return null;
+  const [hubs, admin] = await Promise.all([
+    sb.from('hubs').select('*').eq('user_id', session.user.id),
+    sb.rpc('is_admin')
+  ]);
+  return { user: session.user, hub: must(hubs)[0] || null, admin: must(admin) === true };
+}
+
+export const registerHub = (name, city, country) => sb.rpc('register_hub', { p_name: name, p_city: city, p_country: country }).then(must);
+
+const hubOut = h => ({
+  id: h.id, name: h.name, city: h.city, country: h.country, region: h.region, email: h.email,
+  website: h.website, about: h.about, logo: h.logo, theme: h.theme, home: h.home_layout, memberCols: h.member_cols, status: h.status
+});
+export const saveHub = (id, patch) => {
+  const map = { name: 'name', city: 'city', country: 'country', region: 'region', website: 'website', about: 'about', logo: 'logo', theme: 'theme', home: 'home_layout', memberCols: 'member_cols', notif: 'notify' };
+  const row = {}; for (const [k, v] of Object.entries(patch)) if (map[k]) row[map[k]] = v;
+  return sb.from('hubs').update(row).eq('id', id).then(must);
+};
+
+/* ---------- Loading everything for a hub ---------- */
+
+const memberOut = m => ({
+  id: m.id, name: m.name, role: m.role, status: m.status, email: m.email, phone: m.phone, location: m.location,
+  focus: m.focus, notes: m.notes, birthday: str(m.birthday), joined: str(m.joined), toplink: m.toplink,
+  alumniSince: str(m.alumni_since), autoAlumni: m.auto_alumni
+});
+const memberIn = (m, hubId) => ({
+  id: m.id, hub_id: hubId, name: m.name, role: m.role, status: m.status, email: str(m.email), phone: str(m.phone),
+  location: str(m.location), focus: str(m.focus), notes: str(m.notes), birthday: nul(m.birthday), joined: nul(m.joined),
+  toplink: !!m.toplink, alumni_since: nul(m.alumniSince), auto_alumni: !!m.autoAlumni
+});
+
+export async function loadHub(hub) {
+  const id = hub.id;
+  const q = t => sb.from(t).select('*').eq('hub_id', id);
+  const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory] = await Promise.all([
+    q('members').order('name'), q('projects').order('created_at'), q('project_team'), q('project_history').order('id'),
+    q('tasks').order('created_at'), q('events'), q('event_people'), q('event_hubs'),
+    q('folders').order('position').order('created_at'), q('files').order('created_at', { ascending: false }),
+    sb.rpc('hub_directory')
+  ].map(p => p.then(must)));
+
+  const dir = directory.filter(h => h.id !== id);
+  return {
+    hub: hubOut(hub),
+    notif: hub.notify,
+    members: members.map(memberOut),
+    projects: projects.map(p => ({
+      id: p.id, name: p.name, status: p.status, lead: str(p.lead_id), due: str(p.due), desc: p.description,
+      team: team.filter(t => t.project_id === p.id).map(t => t.member_id),
+      tasks: tasks.filter(t => t.project_id === p.id).map(t => ({ id: t.id, title: t.title, details: t.details, owner: str(t.owner_id), due: str(t.due), done: t.done })),
+      history: history.filter(h => h.project_id === p.id).map(h => ({ date: h.changed_on, ...(h.from_status ? { from: h.from_status } : {}), to: h.to_status }))
+    })),
+    events: events.map(e => {
+      const ps = people.filter(x => x.event_id === e.id), hs = evHubs.filter(x => x.event_id === e.id);
+      return {
+        id: e.id, title: e.title, type: e.type, date: e.date, start: hm(e.start_time), end: hm(e.end_time),
+        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes,
+        guests: ps.filter(x => x.invited).map(x => x.member_id),
+        resp: Object.fromEntries(ps.filter(x => x.invited).map(x => [x.member_id, x.response])),
+        att: e.attendance_taken ? Object.fromEntries(ps.filter(x => x.attendance).map(x => [x.member_id, x.attendance])) : null,
+        hubs: hs.map(x => x.guest_hub_id),
+        hresp: Object.fromEntries(hs.map(x => [x.guest_hub_id, x.response]))
+      };
+    }),
+    folders: folders.map(f => ({
+      id: f.id, name: f.name,
+      files: files.filter(x => x.folder_id === f.id).map(x => ({ id: x.id, name: x.name, size: Number(x.size), date: x.created_at.slice(0, 10), key: x.storage_key }))
+    })),
+    hubDirectory: dir,
+    convs: await loadConversations(id, dir)
+  };
+}
+
+export async function loadConversations(hubId, dir) {
+  const [convs, msgs, reads] = await Promise.all([
+    sb.from('conversations').select('*'),
+    sb.from('messages').select('*').order('created_at'),
+    hubId ? sb.from('conversation_reads').select('*').eq('hub_id', hubId) : Promise.resolve({ data: [] })
+  ].map(p => p.then(must)));
+  const hubName = id => dir.find(h => h.id === id)?.name || 'A hub that left';
+  return convs
+    .map(c => {
+      const other = c.kind === 'direct' ? (c.hub_a === hubId ? c.hub_b : c.hub_a) : null;
+      const read = reads.find(r => r.conversation_id === c.id)?.last_read_at;
+      const list = msgs.filter(m => m.conversation_id === c.id);
+      return {
+        id: c.id, kind: c.kind, other, name: c.kind === 'channel' ? 'All hubs' : hubName(other),
+        unread: list.filter(m => m.sender_hub_id !== hubId && (!read || m.created_at > read)).length,
+        msgs: list.map(m => ({ from: m.from_admin ? 'Global admin' : m.sender_hub_id === hubId ? '__me__' : hubName(m.sender_hub_id), hub: m.sender_hub_id, text: m.body, at: localStamp(m.created_at) }))
+      };
+    })
+    .sort((a, b) => (a.kind === 'channel' ? -1 : b.kind === 'channel' ? 1 : a.name.localeCompare(b.name)));
+}
+
+/* ---------- Writes ---------- */
+
+export const upsertMembers = (list, hubId) => sb.from('members').upsert(list.map(m => memberIn(m, hubId))).then(must);
+export const deleteMember = id => sb.from('members').delete().eq('id', id).then(must);
+export const ageOutMine = () => sb.rpc('age_out_my_members').then(must);
+
+export async function saveProject(p, hubId) {
+  must(await sb.from('projects').upsert({ id: p.id, hub_id: hubId, name: p.name, status: p.status, lead_id: nul(p.lead), due: nul(p.due), description: str(p.desc) }));
+  const team = p.team.filter(Boolean);
+  must(await sb.from('project_team').delete().eq('project_id', p.id).not('member_id', 'in', `(${team.join(',') || '00000000-0000-0000-0000-000000000000'})`));
+  if (team.length) must(await sb.from('project_team').upsert(team.map(m => ({ project_id: p.id, member_id: m, hub_id: hubId })), { ignoreDuplicates: true }));
+}
+export const setProjectStatus = (id, status) => sb.from('projects').update({ status }).eq('id', id).then(must);
+export const deleteProject = id => sb.from('projects').delete().eq('id', id).then(must);
+
+export const saveTask = (t, projectId, hubId) => sb.from('tasks').upsert({
+  id: t.id, hub_id: hubId, project_id: projectId, title: t.title, details: str(t.details), owner_id: nul(t.owner), due: nul(t.due), done: !!t.done
+}).then(must);
+export const deleteTask = id => sb.from('tasks').delete().eq('id', id).then(must);
+
+export async function saveEvent(e, hubId) {
+  must(await sb.from('events').upsert({
+    id: e.id, hub_id: hubId, title: e.title, type: e.type, date: e.date, start_time: e.start, end_time: e.end,
+    location: str(e.location), meet_url: str(e.meet), project_id: nul(e.project), extra_guests: str(e.extra), notes: str(e.notes),
+    attendance_taken: e.att !== null
+  }));
+  await saveEventPeople(e, hubId);
+  const hubs = e.hubs || [];
+  must(await sb.from('event_hubs').delete().eq('event_id', e.id).not('guest_hub_id', 'in', `(${hubs.join(',') || '00000000-0000-0000-0000-000000000000'})`));
+  if (hubs.length) must(await sb.from('event_hubs').upsert(hubs.map(h => ({ event_id: e.id, hub_id: hubId, guest_hub_id: h, response: e.hresp?.[h] || 'none' }))));
+}
+// Everyone invited, plus walk-ins who have an attendance mark
+export async function saveEventPeople(e, hubId) {
+  const ids = [...new Set([...e.guests, ...Object.keys(e.att || {})])];
+  must(await sb.from('event_people').delete().eq('event_id', e.id).not('member_id', 'in', `(${ids.join(',') || '00000000-0000-0000-0000-000000000000'})`));
+  if (ids.length) must(await sb.from('event_people').upsert(ids.map(m => ({
+    event_id: e.id, member_id: m, hub_id: hubId, invited: e.guests.includes(m), response: e.resp?.[m] || 'none', attendance: e.att?.[m] || null
+  }))));
+}
+export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
+
+export const createFolder = (f, hubId, position) => sb.from('folders').insert({ id: f.id, hub_id: hubId, name: f.name, position }).then(must);
+export const deleteFile = id => sb.from('files').delete().eq('id', id).then(must);
+
+export const startConversation = other => sb.rpc('start_conversation', { p_other: other }).then(must);
+export const sendMessage = (conv, body, hubId, asAdmin) => sb.from('messages').insert(
+  asAdmin ? { conversation_id: conv, body, from_admin: true, sender_hub_id: hubId || null } : { conversation_id: conv, body, sender_hub_id: hubId }
+).then(must);
+export const markRead = (conv, hubId) => sb.from('conversation_reads').upsert({ conversation_id: conv, hub_id: hubId, last_read_at: new Date().toISOString() }).then(must);
+export const onNewMessage = cb => sb.channel('messages').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, cb).subscribe();
+
+/* ---------- Global admin ---------- */
+
+export async function loadAdmin() {
+  const [pending, approved] = await Promise.all([
+    sb.from('hubs').select('id,name,city,country,email,created_at').eq('status', 'pending').order('created_at'),
+    sb.from('hubs').select('id', { count: 'exact', head: true }).eq('status', 'approved')
+  ]);
+  return { pending: must(pending).map(h => ({ ...h, date: h.created_at.slice(0, 10) })), approvedCount: approved.count ?? 0 };
+}
+export const reviewHub = (id, approve) => sb.rpc('review_hub', { p_hub: id, p_approve: approve }).then(must);
