@@ -129,3 +129,4 @@ npm run test:db
 Each hub signs in with its own shared account, so a new team takes over by receiving the hub
 email login. Change the password, then use Account > "Sign out of all devices" so last year's
 team is signed out everywhere.
+
