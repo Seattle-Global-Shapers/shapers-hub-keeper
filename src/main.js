@@ -1,0 +1,1129 @@
+// Hubkeeper: the app. Pages render from S, a copy of the hub's data loaded from Supabase (see db.js).
+// Each change updates S, re-renders straight away, and is saved to the database in the background.
+import * as db from './db.js';
+import COUNTRIES from './countries.js';
+{
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const iso = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => iso(new Date());
+const fmt = (s, o = { day: 'numeric', month: 'short', year: 'numeric' }) => s ? parse(s).toLocaleDateString(undefined, o) : '';
+const uid = () => crypto.randomUUID();
+const ini = n => String(n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const size = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+const time12 = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${(h % 12) || 12}:${pad(m)} ${h < 12 ? 'am' : 'pm'}`; };
+
+const AGE_LIMIT = 30; // members age out on this birthday
+const ageOf = b => { if (!b) return null; const x = parse(b), n = new Date(); let a = n.getFullYear() - x.getFullYear(); if (n.getMonth() < x.getMonth() || (n.getMonth() === x.getMonth() && n.getDate() < x.getDate())) a--; return a; };
+const ageOut = b => { if (!b) return ''; const x = parse(b); return iso(new Date(x.getFullYear() + AGE_LIMIT, x.getMonth(), x.getDate())); };
+const monthsTo = s => { const x = parse(s), n = new Date(); return (x.getFullYear() - n.getFullYear()) * 12 + x.getMonth() - n.getMonth() - (x.getDate() < n.getDate() ? 1 : 0); };
+function ageNote(b, m) {
+  if (!b) return ['No birthday saved', 'gray'];
+  if (m?.status === 'Alumni') return ['Alumni' + (m.alumniSince ? ' since ' + fmt(m.alumniSince, { month: 'short', year: 'numeric' }) : ''), 'gray'];
+  const o = ageOut(b), days = Math.round((parse(o) - parse(today())) / 864e5), mths = Math.floor(days / 30.44);
+  if (days <= 0) return ['Aged out ' + fmt(o, { month: 'short', year: 'numeric' }), 'bad'];
+  if (days < 60) return [`Ages out in ${days} day${days > 1 ? 's' : ''}`, days < 31 ? 'bad' : 'warn'];
+  if (days < 365) return [`Ages out in ${mths} months`, 'warn'];
+  return ['Ages out ' + fmt(o, { month: 'short', year: 'numeric' }), 'gray'];
+}
+// Members move to Alumni automatically once they reach the age limit. Leaving earlier is a manual change.
+// The database also runs this check every day for every hub. Callers save the members it returns.
+function autoAlumni() {
+  const moved = S.members.filter(m => m.status !== 'Alumni' && m.birthday && ageOut(m.birthday) <= today());
+  moved.forEach(m => { m.status = 'Alumni'; m.role = 'Alumni'; m.alumniSince = ageOut(m.birthday); m.autoAlumni = true; });
+  return moved;
+}
+const STATUS = { Active: 'ok', 'On leave': 'warn', Inactive: 'bad', Alumni: 'gray' };
+const PSTATUS = { Planning: 'gray', 'In progress': 'acc', 'On hold': 'warn', Completed: 'ok' };
+const ETYPES = { 'Monthly meeting': 'var(--accent)', 'Project meeting': '#0e8a9c', Social: '#c26a00', Workshop: '#8a3ffc', 'Cross-hub': '#d6127e', Other: '#596075' };
+const RESP = { yes: ['Going', 'ok'], maybe: ['Maybe', 'warn'], no: ['Declined', 'bad'], none: ['No reply', 'gray'] };
+const ATT = { present: ['✓', 'Present'], absent: ['✕', 'Absent'], excused: ['E', 'Excused'] };
+const ROLES = ['Curator', 'Vice-Curator', 'Impact Officer', 'Member', 'Alumni'];
+const THEMES = [
+  { name: 'Default', side: '#0f1b4d', accent: '#1240e0' },
+  { name: 'Aubergine', side: '#3f0e40', accent: '#1164a3' },
+  { name: 'Harbour', side: '#0b3b4a', accent: '#0e8a9c' },
+  { name: 'Evergreen', side: '#183a2b', accent: '#2f8f5b' },
+  { name: 'Ember', side: '#3a1210', accent: '#d9480f' },
+  { name: 'Graphite', side: '#1d1f24', accent: '#4c6ef5' },
+  { name: 'Daylight', side: '#eef1f7', accent: '#1240e0' },
+  { name: 'Sakura', side: '#fbe9ef', accent: '#c2185b' }
+];
+const NAV = [['home', 'Home'], ['members', 'Members'], ['attendance', 'Attendance'], ['projects', 'Projects'], ['calendar', 'Calendar'], ['documents', 'Documents'], ['messages', 'Messages'], ['account', 'Account']];
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  members: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 0 1 0 6M21 20c0-2.6-1.6-4.8-4-5.6"/>',
+  attendance: '<path d="M4 5h16v15H4zM4 9.5h16M8 3v4M16 3v4M8.5 14.5l2.2 2.2 4.5-4.5"/>',
+  projects: '<path d="M4 4h6v16H4zM14 4h6v10h-6z"/>',
+  calendar: '<path d="M4 5h16v15H4zM4 10h16M8 3v4M16 3v4"/>',
+  documents: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  messages: '<path d="M4 5h16v11H9l-5 4z"/>',
+  account: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
+  admin: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  cake: '<path d="M4 21h16v-8H4zM4 16c2 1.5 4 1.5 6 0s4-1.5 6 0 3 1 4 0M12 13V9M12 6.5a1 1 0 0 1 0-.1"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
+};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k] || ''}</svg>`;
+const opts = (list, sel) => list.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`; }).join('');
+const pill = (text, cls) => `<span class="pill ${cls}">${esc(text)}</span>`;
+
+let S;
+const DEFAULT_HOME = ['upcoming', 'members', 'attendance', 'projects', 'tasks', 'docs', 'messages'];
+const blankHub = () => ({ id: null, name: 'Hubkeeper', city: '', country: '', region: '', email: '', website: '', about: '', logo: '', theme: { ...THEMES[0] }, home: [...DEFAULT_HOME], memberCols: ['status', 'age', 'attendance', 'projects', 'toplink'] });
+// phase: loading | out (signed out) | nohub (signed in, no hub yet) | pending | recovery (setting a new password) | in
+const fresh = () => ({
+  phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false,
+  hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
+  members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
+  ui: { route: '', q: '', status: 'All', atype: 'All', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+});
+const H = () => S.hub.id;
+
+/* ---------- Saving ---------- */
+// Run a database write. Pages have already updated, so on failure say so and reload what's really saved.
+function save(fn, done) {
+  return Promise.resolve().then(fn).then(() => { if (done) toast(done); }).catch(err => {
+    console.error(err);
+    toast(`Couldn’t save that change (${err.message || 'connection problem'}). Showing what’s saved.`);
+    return boot();
+  });
+}
+const saveHub = patch => save(() => db.saveHub(H(), patch));
+const saveMembers = list => list.length && save(() => db.upsertMembers(list, H()));
+
+/* ---------- Lookups ---------- */
+const mem = id => S.members.find(m => m.id === id);
+const proj = id => S.projects.find(p => p.id === id);
+const evt = id => S.events.find(e => e.id === id);
+const sorted = () => [...S.events].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+const past = () => sorted().filter(e => e.date < today());
+const upcoming = () => sorted().filter(e => e.date >= today());
+const name = id => mem(id)?.name || 'Former member';
+// Attendance rules: monthly meetings count for everyone; project meetings count for that project's team;
+// showing up to any event always earns credit; excused absences never count.
+function expected(e, id) {
+  if (e.type === 'Monthly meeting') return true;
+  if (e.type === 'Project meeting') { const p = e.project && proj(e.project); return p ? p.team.includes(id) : e.guests.includes(id); }
+  return false;
+}
+const counts = (e, id) => { const v = e.att?.[id]; return v === 'present' || (v === 'absent' && expected(e, id)); };
+function attStats(id, list = past()) {
+  let p = 0, n = 0;
+  list.forEach(e => { if (counts(e, id)) { n++; if (e.att[id] === 'present') p++; } });
+  return { p, n, pct: n ? Math.round(p / n * 100) : null };
+}
+const rateCls = pct => pct === null ? '' : pct === 100 ? 'r100' : pct >= 75 ? 'r75' : pct >= 50 ? 'r50' : 'r0';
+const meter = pct => pct === null ? '<span class="mute">No events yet</span>' : `<span class="meter ${rateCls(pct)}"><span class="track"><i style="width:${pct}%"></i></span><b>${pct}%</b></span>`;
+function eventRate(e) {
+  const v = Object.values(e.att || {}); const n = v.filter(x => x !== 'excused').length;
+  return n ? Math.round(v.filter(x => x === 'present').length / n * 100) : 0;
+}
+const where = e => [e.location, e.meet ? 'Google Meet' : ''].filter(Boolean).join(' · ') || 'No location';
+const meetHref = u => /^https?:\/\//i.test(u) ? u : 'https://' + u;
+const hubName = id => S.hubDirectory.find(h => h.id === id)?.name || 'A hub that left';
+const tally = e => { const t = { yes: 0, maybe: 0, no: 0, none: 0 }; Object.values(e.resp || {}).forEach(r => t[r]++); return t; };
+const logo = (px = 36) => S.hub.logo
+  ? `<img class="logo" src="${esc(S.hub.logo)}" alt="${esc(S.hub.name)} logo" style="width:${px}px;height:${px}px">`
+  : `<span class="logo" style="width:${px}px;height:${px}px;font-size:${px * .38}px" aria-hidden="true">${esc(ini(S.hub.name))}</span>`;
+const av = (id, cls = '') => `<span class="av ${cls}" aria-hidden="true">${esc(ini(name(id)))}</span>`;
+const dateBox = s => `<span class="date"><b>${parse(s).getDate()}</b><small>${parse(s).toLocaleDateString(undefined, { month: 'short' })}</small></span>`;
+
+/* ---------- Theme ---------- */
+function lum(hex) {
+  const n = parseInt(hex.slice(1), 16); const c = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  return .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+}
+function applyTheme() {
+  const t = S.hub.theme, r = document.documentElement.style;
+  r.setProperty('--side', t.side); r.setProperty('--accent', t.accent);
+  r.setProperty('--side-ink', lum(t.side) > .4 ? '#0b0d14' : '#ffffff');
+  r.setProperty('--accent-ink', lum(t.accent) > .4 ? '#0b0d14' : '#ffffff');
+}
+
+/* ---------- Shell ---------- */
+const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading'];
+const HIST = []; let goingBack = false; // pages visited, for the Back button
+function route() {
+  let h = location.hash.slice(1);
+  const P = S.phase;
+  if (P === 'loading') h = 'loading';
+  else if (P === 'out') { if (!['welcome', 'login', 'register'].includes(h)) h = 'welcome'; }
+  else if (P === 'nohub') h = 'register';
+  else if (P === 'pending') h = 'submitted';
+  else if (P === 'recovery') h = 'reset';
+  else {
+    if (!h || PUBLIC.includes(h)) h = 'home';
+    if (!H() && !['admin', 'messages'].includes(h)) h = 'admin'; // a global admin without a hub of their own
+  }
+  if (h === 'admin' && !S.admin) h = 'home';
+  const changed = S.ui.route !== h, prev = S.ui.route;
+  if (changed && S.auth && prev && !PUBLIC.includes(prev) && !PUBLIC.includes(h) && !goingBack) { HIST.push(prev); if (HIST.length > 50) HIST.shift(); }
+  goingBack = false;
+  S.ui.route = h;
+  document.body.classList.remove('menu');
+  render();
+  if (changed) { $('#wrap').scrollTop = 0; window.scrollTo(0, 0); }
+}
+function side() {
+  const r = S.ui.route.split('-')[0];
+  const active = k => r === k || (k === 'members' && r === 'member') || (k === 'projects' && r === 'project');
+  const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+  return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)}</b><small>${esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
+  <nav>${(H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
+  <div class="grow"></div>
+  ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
+  <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
+}
+const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
+function render() {
+  const a = document.activeElement, keep = a?.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null;
+  document.body.classList.toggle('out', !S.auth);
+  const r = S.ui.route, base = r.split('-')[0];
+  if (S.auth) {
+    $('#side').innerHTML = side();
+    $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu">${svg('menu')}</button>${base !== 'home' ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1>`;
+  }
+  const v = VIEWS[base] || VIEWS.home;
+  $('#main').innerHTML = v(r.slice(base.length + 1));
+  if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
+  const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
+}
+function toast(msg) {
+  const t = $('#toast'), host = dlg.open ? dlg : document.body; // inside an open dialog so it isn't hidden behind it
+  if (t.parentNode !== host) host.append(t);
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3600);
+}
+
+/* ---------- Dialog ---------- */
+const dlg = $('#dlg'), dform = $('#dlgForm');
+let onOk = null;
+function open(title, body, { ok = 'Save', danger = false, cb = null, left = '' } = {}) {
+  dform.innerHTML = `<h2>${title}</h2>${body}<div class="dlgacts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn ghost" data-close>${ok ? 'Cancel' : 'Close'}</button>${ok ? `<button class="btn${danger ? ' danger' : ''}" value="ok">${ok}</button>` : ''}</div>`;
+  onOk = cb;
+  dlg.showModal();
+  const first = dform.querySelector('input:not([type=checkbox]),select,textarea'); if (first) first.focus();
+}
+function confirmBox(title, text, ok, cb) { open(title, `<p>${text}</p>`, { ok, danger: true, cb }); }
+dform.addEventListener('submit', e => {
+  e.preventDefault();
+  if (onOk && onOk(new FormData(dform)) === false) return;
+  dlg.close(); render();
+});
+dform.addEventListener('click', e => { if (e.target.closest('[data-close]')) dlg.close(); });
+
+/* ---------- Views ---------- */
+const VIEWS = {};
+
+VIEWS.loading = () => `<p class="empty">Loading Hubkeeper…</p>`;
+
+VIEWS.welcome = () => {
+  // An illustration of the dashboard, not real data
+  const att = [['September', 82], ['October', 76], ['November', 88]];
+  const up = [[8, 'Jan', 'Monthly hub meeting', 14, 3], [17, 'Jan', 'Grant writing workshop', 9, 6]];
+  const pj = [['Planning', 'gray', 2], ['In progress', 'acc', 3], ['On hold', 'warn', 1], ['Completed', 'ok', 4]];
+  return `<div class="public">
+  <section class="copy">
+    <span>${logo(48)}</span>
+    <h1>Hubkeeper</h1>
+    <p>One place for each hub’s leadership team to track members and attendance, run projects, schedule events through Google Calendar, keep documents and talk to other hubs.</p>
+    <ul class="feat">
+      <li>${svg('members')}Member profiles</li><li>${svg('attendance')}Attendance</li>
+      <li>${svg('projects')}Projects and tasks</li><li>${svg('calendar')}Calendar invites</li>
+      <li>${svg('documents')}Document cabinet</li><li>${svg('messages')}Hub messaging</li>
+    </ul>
+    <div class="cta"><a class="btn" href="#login">Sign in</a><a class="btn ghost" href="#register">Register your hub</a></div>
+    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account.</small>
+  </section>
+  <section class="art" aria-hidden="true">
+    <div class="mock">
+      <div class="ms"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="mm">
+        <div class="mc"><b>Monthly meeting attendance</b>${att.map(([m, r]) => `<div class="row"><span>${m}</span><span class="track"><i style="width:${r}%"></i></span><b>${r}%</b></div>`).join('')}</div>
+        <div class="mc"><b>Coming up</b>${up.map(([d, m, t, y, n]) => `<div class="li"><span class="date"><b>${d}</b><small>${m}</small></span><span class="t"><b>${t}</b><small>${y} going · ${n} no reply</small></span></div>`).join('')}</div>
+        <div class="mc"><b>Projects</b><div class="chips">${pj.map(([s, c, n]) => pill(`${s} ${n}`, c)).join('')}</div></div>
+      </div>
+    </div>
+  </section></div>`;
+};
+
+VIEWS.login = () => `<div class="auth"><form class="authcard" data-form="login">
+  <a href="#welcome" class="back">← Back</a>
+  <h1>Sign in to your hub</h1>
+  <p class="mute">Use your hub’s shared email account.</p>
+  <button type="button" class="btn gbtn" data-act="google"><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>Continue with Google</button>
+  <div class="or">or use email and password</div>
+  <label>Hub email<input id="lemail" name="email" type="email" autocomplete="username" placeholder="hub@example.com" required></label>
+  <label>Password<input id="lpass" name="password" type="password" autocomplete="current-password" required></label>
+  <button class="btn full">Sign in</button>
+  <p class="err" id="loginerr" role="alert"></p>
+  <p class="note"><button type="button" class="linkbtn" data-act="forgot">Forgot your password?</button> A reset link goes to the hub email. New hub? <a href="#register">Register here</a>.</p>
+</form></div>`;
+
+const GOOGLE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>`;
+const pendingHub = () => { try { return JSON.parse(localStorage.getItem('hk.pendingHub')) || {}; } catch { return {}; } };
+VIEWS.register = () => {
+  const p = pendingHub(), inside = S.phase === 'nohub';
+  return `<div class="auth"><form class="authcard" data-form="register">
+  ${inside ? `<button type="button" class="linkbtn back" data-act="signout">← Sign out</button>` : `<a href="#welcome" class="back">← Back</a>`}
+  <h1>Register your hub</h1>
+  ${S.declined ? `<p class="err">Your last request wasn’t approved. Check the details and try again, or message a global admin.</p>` : ''}
+  <p class="mute">One account per hub, using the hub’s shared email${inside ? ` (you’re signed in as <b>${esc(S.email)}</b>)` : ''}. A global admin approves each new hub.</p>
+  <label>Hub name<input id="rname" name="name" required maxlength="120" placeholder="e.g. Lisbon Hub" value="${esc(p.name)}"></label>
+  <div class="fields"><label>City<input id="rcity" name="city" required maxlength="120" value="${esc(p.city)}"></label><label>Country<select id="rcountry" name="country" required>${opts([['', 'Choose a country'], ...COUNTRIES], p.country || '')}</select></label></div>
+  ${inside ? `<button class="btn full">Send request</button>` : `
+  <button class="btn gbtn full" name="via" value="google">${GOOGLE_ICON}Continue with Google</button>
+  <div class="or">or, if the hub email isn’t a Google account</div>
+  <label>Hub email<input id="remail" name="email" type="email" autocomplete="username" placeholder="hub@example.com"></label>
+  <label>Choose a password<input id="rpass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters"></label>
+  <button class="btn ghost full" name="via" value="password">Register with email and password</button>`}
+  <p class="err" id="regerr" role="alert"></p>
+</form></div>`;
+};
+
+VIEWS.submitted = () => `<div class="auth"><div class="authcard">
+  <h1>Thanks, request sent</h1>
+  <p>A global admin will review <b>${esc(S.hub.name)}</b>, usually within a few days. Sign in again any time to check: once it’s approved, your hub opens straight away.</p>
+  <button class="btn full" data-act="recheck">Check again</button>
+  <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
+
+VIEWS.reset = () => `<div class="auth"><form class="authcard" data-form="newpass">
+  <h1>Choose a new password</h1>
+  <p class="mute">For ${esc(S.email)}. After a leadership handover, also use “Sign out of all devices” on the Account page.</p>
+  <label>New password<input id="npass" name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+  <button class="btn full">Save password</button>
+</form></div>`;
+
+// Each box on the home page. Hubs choose which to show and in what order (saved in hub.home).
+const BOXES = {
+  upcoming: { title: 'Coming up', icon: 'calendar', href: 'calendar', wide: true, body: () => {
+    const up = upcoming();
+    return up.slice(0, 4).map(e => { const t = tally(e); return `<div class="li">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)} · ${esc(where(e))}</small></span><span class="tally">${pill(t.yes + ' going', 'ok')}${t.none ? pill(t.none + ' no reply', 'gray') : ''}</span></div>`; }).join('') || '<p class="mute">Nothing scheduled.</p>';
+  } },
+  members: { title: 'Members', icon: 'members', href: 'members', body: () => {
+    const act = S.members.filter(m => m.status === 'Active').length;
+    return `<p class="big">${act}<small>active of ${S.members.length}</small></p><div class="chips">${Object.keys(STATUS).map(s => pill(`${s} ${S.members.filter(m => m.status === s).length}`, STATUS[s])).join('')}</div>`;
+  } },
+  attendance: { title: 'Monthly meeting attendance', icon: 'attendance', href: 'attendance', body: () =>
+    `<ul class="rows">${past().filter(e => e.type === 'Monthly meeting').slice(-4).map(e => `<li class="row"><span>${fmt(e.date, { month: 'long' })}</span><span class="track"><i style="width:${eventRate(e)}%"></i></span><b>${eventRate(e)}%</b></li>`).join('') || '<li class="mute">No meetings yet.</li>'}</ul>` },
+  projects: { title: 'Projects', icon: 'projects', href: 'projects', body: () =>
+    `<ul class="rows">${Object.keys(PSTATUS).map(s => { const n = S.projects.filter(p => p.status === s).length; return `<li class="row"><span>${s}</span><span class="track"><i style="width:${S.projects.length ? n / S.projects.length * 100 : 0}%"></i></span><b>${n}</b></li>`; }).join('')}</ul>` },
+  tasks: { title: 'Next tasks', icon: 'check', href: 'projects', body: () => {
+    const list = S.projects.flatMap(p => p.tasks.filter(t => !t.done).map(t => ({ ...t, p }))).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 3);
+    return list.map(t => `<div class="li"><span class="t"><b>${esc(t.title)}</b><small>${esc(t.p.name)} · ${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></span></div>`).join('') || '<p class="mute">All tasks done.</p>';
+  } },
+  docs: { title: 'Recent documents', icon: 'documents', href: 'documents', body: () =>
+    S.folders.flatMap(f => f.files.map(x => ({ ...x, folder: f.name }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3)
+      .map(f => `<div class="li"><span class="ftype">${esc(f.name.split('.').pop().slice(0, 4))}</span><span class="t"><b>${esc(f.name)}</b><small>${esc(f.folder)} · ${fmt(f.date, { day: 'numeric', month: 'short' })}</small></span></div>`).join('') || '<p class="mute">No documents yet.</p>' },
+  messages: { title: 'Messages', icon: 'messages', href: 'messages', body: () => {
+    const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+    const last = S.convs.flatMap(c => c.msgs.map(m => ({ ...m, conv: c.name }))).sort((a, b) => b.at.localeCompare(a.at))[0];
+    return `<p class="big">${unread}<small>unread</small></p>${last ? `<p class="mute"><b>${esc(last.from)}</b> in ${esc(last.conv)}: ${esc(last.text)}</p>` : ''}`;
+  } },
+  ageing: { title: 'Ageing out in the next year', icon: 'cake', href: 'members', body: () => {
+    const list = S.members.filter(m => m.status !== 'Alumni' && m.birthday && (parse(ageOut(m.birthday)) - parse(today())) / 864e5 < 365).sort((a, b) => ageOut(a.birthday).localeCompare(ageOut(b.birthday)));
+    return list.map(m => `<div class="li">${av(m.id)}<span class="t"><b>${esc(m.name)}</b><small>Turns ${AGE_LIMIT} on ${fmt(ageOut(m.birthday))}</small></span>${pill(...ageNote(m.birthday))}</div>`).join('') || '<p class="mute">No one ages out in the next 12 months.</p>';
+  } }
+};
+VIEWS.home = () => {
+  const act = S.members.filter(m => m.status === 'Active').length;
+  const order = S.hub.home.filter(k => BOXES[k]), hidden = Object.keys(BOXES).filter(k => !order.includes(k)), ed = S.ui.edit;
+  const card = (k, i) => { const b = BOXES[k], h = `<h3>${svg(b.icon)}${b.title}</h3>`;
+    return ed ? `<div class="card edit${b.wide ? ' wide' : ''}" draggable="true" data-box="${k}">
+        <div class="tools"><span class="grip" title="Drag to move">${svg('grip')}</span>${h}<span class="grow"></span>
+        <button class="icon" data-act="boxMove" data-k="${k}" data-d="-1" aria-label="Move ${b.title} earlier"${i ? '' : ' disabled'}>${svg('left')}</button>
+        <button class="icon" data-act="boxMove" data-k="${k}" data-d="1" aria-label="Move ${b.title} later"${i < order.length - 1 ? '' : ' disabled'}>${svg('right')}</button>
+        <button class="icon" data-act="boxRemove" data-k="${k}" aria-label="Remove ${b.title}">${svg('x')}</button></div>${b.body()}</div>`
+      : `<a class="card${b.wide ? ' wide' : ''}" href="#${b.href}">${h}${b.body()}</a>`; };
+  return `<section class="hello">${logo(60)}<div class="grow"><h1>${esc(S.hub.name)}</h1><p class="mute">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · ${act} active members · ${upcoming().length} upcoming events</p></div>
+    ${ed ? `<button class="btn" data-act="editHome">${svg('check')}Done</button>` : `<button class="btn ghost" data-act="editHome">Customise</button>`}</section>
+  ${ed ? `<div class="editbar"><p>Drag boxes to reorder them, or use the arrows. Remove the ones you don’t need.</p>
+    ${hidden.length ? `<div class="chips"><span class="mute">Add a box:</span>${hidden.map(k => `<button class="btn ghost" data-act="boxAdd" data-k="${k}">${svg('plus')}${BOXES[k].title}</button>`).join('')}</div>` : ''}
+    <button class="btn ghost" data-act="boxReset" style="align-self:flex-start">Reset to default layout</button></div>` : ''}
+  <div class="cards" id="homecards">${order.map(card).join('') || `<p class="empty">No boxes on your home page. Click Customise to add some.</p>`}</div>`;
+};
+
+// Columns a hub can show on the Members page (Customise columns). Name is always shown.
+const MCOLS = {
+  role: { label: 'Role', cell: m => esc(m.role) },
+  status: { label: 'Status', cell: m => pill(m.status, STATUS[m.status]) },
+  age: { label: 'Age', cell: m => m.birthday ? `<b>${ageOf(m.birthday)}</b> <small class="mute">· ${esc(ageNote(m.birthday, m)[0].replace('Ages out', 'out'))}</small>` : '<span class="mute">—</span>' },
+  ageout: { label: 'Ages out', cell: m => m.birthday ? fmt(ageOut(m.birthday)) : '—' },
+  birthday: { label: 'Birthday', cell: m => m.birthday ? fmt(m.birthday) : '—' },
+  attendance: { label: 'Attendance', cell: m => meter(attStats(m.id).pct) },
+  projects: { label: 'Projects', cell: m => `${S.projects.filter(p => p.team.includes(m.id) && p.status !== 'Completed').length} active` },
+  toplink: { label: 'Toplink access', cell: m => m.toplink ? pill('Yes', 'ok') : pill('No', 'gray') },
+  email: { label: 'Email', cell: m => esc(m.email) },
+  phone: { label: 'Phone', cell: m => esc(m.phone) || '—' },
+  focus: { label: 'Focus area', cell: m => esc(m.focus) || '—' },
+  location: { label: 'Neighbourhood', cell: m => esc(m.location) || '—' },
+  joined: { label: 'Joined', cell: m => m.joined ? fmt(m.joined) : '—' }
+};
+VIEWS.members = () => {
+  const q = S.ui.q.toLowerCase(), st = S.ui.status;
+  const list = S.members.filter(m => (st === 'All' || m.status === st) && (!q || [m.name, m.role, m.email, m.focus].join(' ').toLowerCase().includes(q)));
+  const cols = S.hub.memberCols.filter(k => MCOLS[k]);
+  return `<div class="bar">
+    <input id="msearch" type="search" placeholder="Search members" aria-label="Search members" value="${esc(S.ui.q)}" data-input="q">
+    <select id="mstatus" aria-label="Filter by status" data-input="status">${opts([['All', 'All statuses'], ...Object.keys(STATUS)], st)}</select>
+    <span class="grow"></span>
+    <button class="btn ghost" data-act="colsForm">Customise columns</button>
+    <button class="btn ghost" data-act="importStart" data-kind="members">${svg('upload')}Import</button>
+    <button class="btn" data-act="memberForm">${svg('plus')}Add member</button>
+  </div>
+  <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th>${cols.map(k => `<th>${MCOLS[k].label}</th>`).join('')}</tr></thead>
+  <tbody>${list.map(m => `<tr data-go="member-${m.id}" tabindex="0">
+    <td><span class="who">${av(m.id)}<span><b>${esc(m.name)}</b><small>${esc(m.role)}</small></span></span></td>
+    ${cols.map(k => `<td>${MCOLS[k].cell(m)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">No members match.</td></tr>`}</tbody></table></div>`;
+};
+
+VIEWS.member = id => {
+  const m = mem(id); if (!m) return `<p class="empty">That member was removed. <a href="#members">Back to members</a></p>`;
+  const ps = S.projects.filter(p => p.team.includes(id));
+  const hist = past().filter(e => e.att && id in e.att).reverse();
+  const a = attStats(id);
+  const tasks = S.projects.flatMap(p => p.tasks.filter(t => t.owner === id && !t.done).map(t => ({ ...t, p })));
+  return `<section class="hello">${av(id, 'xl')}<div class="grow"><h1>${esc(m.name)}</h1><p class="mute">${esc(m.role)}${m.focus ? ' · ' + esc(m.focus) : ''}${m.birthday ? ` · ${ageOf(m.birthday)} years old` : ''}</p><p style="margin-top:8px">${pill(...ageNote(m.birthday, m))}</p></div>
+    <label>Activity status<select id="pstatus-${id}" data-change="memberStatus" data-id="${id}">${opts(Object.keys(STATUS), m.status)}</select></label></section>
+  <div class="bar"><button class="btn ghost" data-act="memberForm" data-id="${id}">Edit details</button><button class="btn ghost danger" data-act="delMember" data-id="${id}">${svg('trash')}Remove</button></div>
+  <div class="cols">
+    <section class="panel"><h2>Details</h2><dl>
+      <dt>Email</dt><dd>${esc(m.email)}</dd><dt>Phone</dt><dd>${esc(m.phone) || '—'}</dd>
+      <dt>Birthday</dt><dd>${m.birthday ? fmt(m.birthday, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</dd>
+      <dt>Age</dt><dd>${m.birthday ? ageOf(m.birthday) : '—'}</dd>
+      <dt>${m.status === 'Alumni' && m.autoAlumni ? 'Alumni since' : 'Ages out'}</dt><dd>${m.birthday ? `${fmt(ageOut(m.birthday), { day: 'numeric', month: 'long', year: 'numeric' })} <small class="mute">(${m.autoAlumni ? 'moved automatically at ' + AGE_LIMIT : 'turns ' + AGE_LIMIT})</small>` : '—'}</dd>
+      <dt>Location</dt><dd>${esc(m.location) || '—'}</dd><dt>Joined</dt><dd>${fmt(m.joined)}</dd>
+      <dt>Toplink access</dt><dd>${m.toplink ? pill('Yes', 'ok') : pill('No', 'gray')}</dd>
+      <dt>Notes</dt><dd>${esc(m.notes) || '—'}</dd></dl></section>
+    <section class="panel"><h2>Projects</h2>
+      ${ps.map(p => `<a class="li" href="#project-${p.id}" style="color:inherit;text-decoration:none"><span class="t"><b>${esc(p.name)}</b><small>${p.lead === id ? 'Lead' : 'Team member'}</small></span>${pill(p.status, PSTATUS[p.status])}</a>`).join('') || '<p class="mute">Not on any projects yet.</p>'}
+      ${tasks.length ? `<hr><h3 style="margin-bottom:8px">Open tasks</h3>${tasks.map(t => `<div class="li"><span class="t"><b>${esc(t.title)}</b><small>${esc(t.p.name)} · due ${fmt(t.due, { day: 'numeric', month: 'short' })}</small></span></div>`).join('')}` : ''}</section>
+    <section class="panel"><h2>Attendance</h2>
+      <p class="big ${rateCls(a.pct)}">${a.pct ?? '—'}${a.pct === null ? '' : '%'}<small>${a.p} of ${a.n} events</small></p>
+      ${a.pct !== null ? `<div class="meter ${rateCls(a.pct)}" style="margin-top:10px"><span class="track"><i style="width:${a.pct}%"></i></span></div>` : ''}
+      <p class="note" style="margin:8px 0 12px">Counts monthly meetings, meetings of their own projects, and any event they came to. Excused absences don’t count.</p>
+      ${hist.slice(0, 8).map(e => { const v = e.att[id], c = counts(e, id); return `<div class="li"><span class="t"><b>${esc(e.title)}</b><small>${fmt(e.date)}${!e.guests.includes(id) ? ' · walk-in' : ''}${v === 'absent' && !c ? ' · optional, not counted' : ''}</small></span>${pill(ATT[v][1], { present: 'ok', absent: c ? 'bad' : 'gray', excused: 'warn' }[v])}</div>`; }).join('') || '<p class="mute">No past events.</p>'}</section>
+  </div>`;
+};
+
+VIEWS.attendance = () => {
+  const t = S.ui.atype;
+  const main = ['Monthly meeting', 'Project meeting'];
+  const evs = past().filter(e => e.att && (t === 'All' || e.type === t || (t === 'Other' && !main.includes(e.type)))).slice(-8);
+  const ms = S.members.filter(m => m.status !== 'Alumni');
+  return `<div class="bar">
+    <select id="atype" aria-label="Event type" data-input="atype">${opts([['All', 'All event types'], ...main, ['Other', 'Other events']], t)}</select>
+    <span class="note">Last ${evs.length} past events. Click a box to change it. Click · to mark a walk-in as present.</span></div>
+  ${evs.length ? `<div class="tablewrap"><table class="agrid"><thead><tr><th>Member</th>${evs.map(e => `<th title="${esc(e.title)}">${fmt(e.date, { day: 'numeric', month: 'short' })}<small>${esc(e.type.replace(' meeting', ''))}</small></th>`).join('')}<th>Rate</th></tr></thead>
+  <tbody>${ms.map(m => { const a = attStats(m.id, evs); return `<tr><td><a href="#member-${m.id}" class="who" style="color:inherit;text-decoration:none">${av(m.id)}<b>${esc(m.name)}</b></a></td>
+    ${evs.map(e => { const v = e.att[m.id], inv = e.guests.includes(m.id); return `<td>${v === undefined
+      ? `<button class="att none" data-act="att" data-e="${e.id}" data-m="${m.id}" title="Not invited. Click to mark as a walk-in." aria-label="${esc(m.name)}, ${esc(e.title)}: not invited. Mark as walk-in">·</button>`
+      : `<button class="att ${v}${inv ? '' : ' walkin'}${v === 'absent' && !counts(e, m.id) ? ' nc' : ''}" data-act="att" data-e="${e.id}" data-m="${m.id}" title="${inv ? ATT[v][1] : 'Walk-in'}${v === 'absent' && !counts(e, m.id) ? ' (optional event, not counted)' : ''}" aria-label="${esc(m.name)}, ${esc(e.title)}: ${inv ? ATT[v][1] : 'walk-in'}">${ATT[v][0]}</button>`}</td>`; }).join('')}
+    <td><span class="rate ${rateCls(a.pct)}">${a.pct === null ? '—' : a.pct + '%'}</span></td></tr>`; }).join('')}</tbody></table></div>
+  <div class="legend">${Object.entries(ATT).map(([k, [s, l]]) => `<span><span class="att ${k}" style="display:grid;place-items:center">${s}</span>${l}</span>`).join('')}
+    <span><span class="att present walkin" style="display:grid;place-items:center">✓</span>Walk-in</span>
+    <span><span class="att absent nc" style="display:grid;place-items:center">✕</span>Not counted (optional event or not on the project)</span><span>· Not invited</span></div>
+  <div class="legend"><b style="color:var(--ink)">Rate colours:</b>${[['r100', '100%'], ['r75', '75–99%'], ['r50', '50–74%'], ['r0', 'Under 50%']].map(([c, l]) => `<span><span class="rate ${c}">${l}</span></span>`).join('')}</div>
+  <p class="note" style="margin-top:12px">How rates work: monthly meetings count for everyone, and project meetings count for that project’s team. Coming to any other event (or a walk-in) counts as attended and raises the rate; missing an optional event has no effect. Excused absences never count.</p>`
+  : '<p class="empty">No past events of this type yet.</p>'}`;
+};
+
+VIEWS.projects = () => `<div class="bar"><p class="mute">${S.projects.length} projects. Open one to update its status and tasks.</p><span class="grow"></span><button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button></div>
+  <div class="board">${Object.keys(PSTATUS).map(s => { const list = S.projects.filter(p => p.status === s); return `<section class="lane"><h3><span>${s}</span><span class="mute">${list.length}</span></h3>
+  ${list.map(p => { const d = p.tasks.filter(t => t.done).length, n = p.tasks.length; return `<a class="pcard" href="#project-${p.id}"><b>${esc(p.name)}</b>
+    <span class="meter"><span class="track"><i style="width:${n ? d / n * 100 : 0}%"></i></span><small>${d}/${n}</small></span>
+    <span class="pmeta">${av(p.lead)}<span>${esc(name(p.lead))}</span><span class="grow"></span><span>${p.due ? 'Due ' + fmt(p.due, { day: 'numeric', month: 'short' }) : ''}</span></span></a>`; }).join('') || '<p class="note" style="padding:4px">None</p>'}</section>`; }).join('')}</div>`;
+
+VIEWS.project = id => {
+  const p = proj(id); if (!p) return `<p class="empty">That project was deleted. <a href="#projects">Back to projects</a></p>`;
+  const d = p.tasks.filter(t => t.done).length, n = p.tasks.length;
+  const meets = sorted().filter(e => e.project === id);
+  return `<section class="hello"><div class="grow"><h1>${esc(p.name)}</h1><p class="mute">Led by ${esc(name(p.lead))}${p.due ? ' · due ' + fmt(p.due) : ''}</p></div>
+    <label>Status<select id="projstatus-${id}" data-change="projStatus" data-id="${id}">${opts(Object.keys(PSTATUS), p.status)}</select></label></section>
+  <div class="bar"><button class="btn ghost" data-act="projectForm" data-id="${id}">Edit project</button><button class="btn ghost" data-act="eventForm" data-project="${id}">${svg('calendar')}Schedule meeting</button><button class="btn ghost danger" data-act="delProject" data-id="${id}">${svg('trash')}Delete</button></div>
+  <div class="cols">
+    <section class="panel" style="grid-column:span 2;min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
+      <div class="track" style="margin-bottom:14px"><i style="width:${n ? d / n * 100 : 0}%"></i></div>
+      ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''} aria-label="Done: ${esc(t.title)}">
+        <button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></button>
+        <button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button></div>`).join('') || '<p class="mute">No tasks yet.</p>'}
+      <div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div></section>
+    <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
+      <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
+    <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
+    <section class="panel"><h2>Meetings</h2>${meets.map(e => `<button class="li" data-act="viewEvent" data-id="${e.id}" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)}</small></span></button>`).join('') || '<p class="mute">No meetings scheduled.</p>'}</section>
+  </div>`;
+};
+
+VIEWS.calendar = () => {
+  const c = S.ui.cal || today().slice(0, 7); const [y, m] = c.split('-').map(Number);
+  const first = new Date(y, m - 1, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, m, 0).getDate();
+  const weeks = Math.ceil((lead + days) / 7), t = today();
+  const cells = Array.from({ length: weeks * 7 }, (_, i) => iso(new Date(y, m - 1, 1 - lead + i)));
+  return `<div class="calhead">
+    <button class="icon" data-act="calMove" data-d="-1" aria-label="Previous month">${svg('left')}</button>
+    <h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+    <button class="icon" data-act="calMove" data-d="1" aria-label="Next month">${svg('right')}</button>
+    <button class="btn ghost" data-act="calMove" data-d="0">Today</button><span class="grow"></span>
+    <button class="btn" data-act="eventForm">${svg('plus')}New event</button></div>
+  <p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper. Sending invites through your hub’s Google Calendar is coming in the next update.</p>
+  <div class="grid7 dows">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div>${d}</div>`).join('')}</div>
+  <div class="grid7 month">${cells.map(d => { const evs = sorted().filter(e => e.date === d); return `<div class="day${d.slice(0, 7) !== c ? ' other' : ''}${d === t ? ' today' : ''}" data-act="eventForm" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">
+    <span class="dn">${parse(d).getDate()}</span>${evs.map(e => `<button class="chip" style="--c:${ETYPES[e.type] || ETYPES.Other}" data-act="viewEvent" data-id="${e.id}" title="${esc(e.title)}">${time12(e.start).replace(':00', '').replace(' ', '')} ${esc(e.title)}</button>`).join('')}</div>`; }).join('')}</div>
+  <section class="agenda"><h2>Upcoming</h2>${upcoming().map(e => { const r = tally(e); return `<button class="li" data-act="viewEvent" data-id="${e.id}" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer;color:inherit">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${esc(e.type)} · ${time12(e.start)}–${time12(e.end)} · ${esc(where(e))}</small></span><span class="tally">${pill(r.yes + ' going', 'ok')}${r.maybe ? pill(r.maybe + ' maybe', 'warn') : ''}${r.no ? pill(r.no + ' declined', 'bad') : ''}${r.none ? pill(r.none + ' no reply', 'gray') : ''}</span></button>`; }).join('') || '<p class="mute">Nothing scheduled.</p>'}</section>`;
+};
+
+VIEWS.documents = () => {
+  const f = S.ui.folder;
+  const all = S.folders.flatMap(x => x.files.map(file => ({ ...file, folder: x })));
+  const list = (f === 'all' ? all : all.filter(x => x.folder.id === f)).sort((a, b) => b.date.localeCompare(a.date));
+  const used = all.reduce((a, x) => a + x.size, 0);
+  return `<div class="bar"><p class="mute">${all.length} files · ${size(used)} used</p><span class="grow"></span>
+    <button class="btn ghost" data-act="folderForm">${svg('plus')}New folder</button>
+    <button class="btn" disabled title="Coming soon">${svg('upload')}Upload files</button></div>
+  <div class="folders" role="tablist" aria-label="Folders"><button class="${f === 'all' ? 'on' : ''}" data-act="folder" data-id="all" role="tab" aria-selected="${f === 'all'}">All files <span>${all.length}</span></button>
+    ${S.folders.map(x => `<button class="${f === x.id ? 'on' : ''}" data-act="folder" data-id="${x.id}" role="tab" aria-selected="${f === x.id}">${svg('documents')}${esc(x.name)} <span>${x.files.length}</span></button>`).join('')}</div>
+  <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Added</th><th><span class="mute">Actions</span></th></tr></thead><tbody>
+  ${list.map(x => `<tr><td><span class="who"><span class="ftype">${esc(x.name.split('.').pop().slice(0, 4))}</span><b>${esc(x.name)}</b></span></td><td>${esc(x.folder.name)}</td><td>${size(x.size)}</td><td>${fmt(x.date)}</td>
+    <td><button class="icon" data-act="delFile" data-f="${x.folder.id}" data-id="${x.id}" aria-label="Delete ${esc(x.name)}">${svg('trash')}</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">This folder is empty.</td></tr>'}
+  </tbody></table></div>
+  <p class="note" style="margin-top:12px">File uploads arrive with the file storage update. Folders can be set up now.</p>`;
+};
+
+VIEWS.messages = () => {
+  const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
+  if (c && c.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
+  const canPost = c && (c.kind !== 'channel' || (S.admin && !S.ui.asHub));
+  const mine = (cv, m) => cv.kind === 'channel' ? m.from === 'Global admin' && m.hub === H() && S.admin && !S.ui.asHub : m.hub === H();
+  const draft = S.ui.draft || ''; S.ui.draft = '';
+  return `<div class="bar"><p class="mute">Private conversations with other hubs. “All hubs” is for announcements from global admins.</p><span class="grow"></span>${H() ? `<button class="btn" data-act="convForm">${svg('plus')}New conversation</button>` : ''}</div>
+  <div class="msgs">
+    <div class="list">${S.convs.map(x => { const l = x.msgs[x.msgs.length - 1]; return `<button class="conv${x === c ? ' on' : ''}" data-act="conv" data-id="${x.id}">
+      <span class="logo" style="width:36px;height:36px;font-size:13px;${x.kind === 'channel' ? '' : 'background:var(--pale);color:var(--accent)'}">${x.kind === 'channel' ? '#' : esc(ini(x.name))}</span>
+      <span class="t"><b>${esc(x.name)}</b><small>${l ? esc(mine(x, l) ? 'You: ' + l.text : l.text) : 'No messages yet'}</small></span>${x.unread ? `<span class="badge">${x.unread}</span>` : ''}</button>`; }).join('')}</div>
+    ${c ? `<div class="thread"><header><b>${esc(c.name)}</b>${c.kind === 'channel' ? pill('Announcements', 'acc') : ''}<span class="grow"></span>
+        ${c.kind === 'channel' && S.admin ? `<label class="check" style="font-weight:400"><input type="checkbox" id="ashub" data-change="asHub"${S.ui.asHub ? ' checked' : ''}>Preview as a hub</label>` : ''}</header>
+      <div class="feed">${c.msgs.map((m, i) => { const me = mine(c, m); const [d, t] = m.at.split('T'); return `<div class="msg${me ? ' me' : ''}"><small>${me ? 'You' : esc(m.from)} · ${fmt(d, { day: 'numeric', month: 'short' })}, ${time12(t)}</small><p>${esc(m.text)}</p>
+        ${c.kind === 'channel' && !canPost && m.hub && m.hub !== H() ? `<button class="linkbtn" data-act="replyPriv" data-i="${i}">Reply privately</button>` : ''}</div>`; }).join('') || '<p class="empty">Say hello.</p>'}</div>
+      ${canPost ? `<form class="composer" data-form="msg" data-id="${c.id}"><input id="msgtext" name="text" value="${esc(draft)}" placeholder="${c.kind === 'channel' ? 'Post an announcement to all hubs' : 'Message ' + esc(c.name)}" aria-label="Message" autocomplete="off" required><button class="btn">${c.kind === 'channel' ? 'Post' : 'Send'}</button></form>`
+        : `<p class="readonly">${svg('lock')}Only global admins can post here. Use Reply privately to respond.</p>`}</div>` : ''}
+  </div>`;
+};
+
+VIEWS.account = () => {
+  const h = S.hub, t = h.theme;
+  return `<div class="cols">
+  <div class="stack-y">
+    <form class="panel" data-form="hub"><h2>Hub details</h2><div class="fields">
+      <label class="full">Hub name<input id="h-name" name="name" value="${esc(h.name)}" required></label>
+      <label>City<input id="h-city" name="city" value="${esc(h.city)}"></label>
+      <label>Country<select id="h-country" name="country">${opts(COUNTRIES.includes(h.country) ? COUNTRIES : [h.country, ...COUNTRIES], h.country)}</select></label>
+      <label>Region<input id="h-region" name="region" value="${esc(h.region)}"></label>
+      <label>Website<input id="h-website" name="website" value="${esc(h.website)}" placeholder="https://"></label>
+      <label class="full">About<textarea id="h-about" name="about">${esc(h.about)}</textarea></label>
+      <label class="full">Hub email (used to sign in)<input id="h-email" value="${esc(h.email)}" disabled></label>
+    </div><div class="bar" style="margin:16px 0 0"><button class="btn">Save details</button></div></form>
+    <section class="panel"><h2>Logo</h2><div class="logobox">${logo(72)}
+      <label class="btn ghost" for="logoUp" style="font-size:16px">${svg('upload')}Upload logo</label><input type="file" id="logoUp" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden>
+      ${h.logo ? `<button class="btn ghost danger" data-act="logoRemove">Remove</button>` : ''}</div>
+      <p class="note" style="margin-top:10px">PNG, JPG or SVG, square works best, up to 1 MB.</p></section>
+  </div>
+  <div class="stack-y">
+    <section class="panel"><h2>Colour theme</h2>
+      <div class="themes">${THEMES.map((x, i) => `<button class="theme${x.side === t.side && x.accent === t.accent ? ' on' : ''}" data-act="preset" data-i="${i}" aria-pressed="${x.side === t.side && x.accent === t.accent}"><span class="sw"><i style="background:${x.side}"></i><i style="background:${x.accent}"></i></span><span>${x.name}</span></button>`).join('')}</div>
+      <hr><h3 style="margin-bottom:10px">Custom colours</h3>
+      <div class="fields"><label>Sidebar<input type="color" id="c-side" value="${esc(t.side)}" data-live="side"></label><label>Accent<input type="color" id="c-accent" value="${esc(t.accent)}" data-live="accent"></label></div>
+      <p class="note" style="margin-top:10px">Pick your city’s or country’s colours. Text colour adjusts automatically so it stays readable.</p></section>
+    <section class="panel"><h2>Google Calendar</h2>
+      <p class="note">Coming in the next update: connect your hub’s Google account so events go into its Google Calendar with a Meet link, Google sends the invites, and guests’ replies show here.</p>
+      <div class="bar" style="margin:14px 0 0"><button class="btn" disabled>Connect Google Calendar</button></div></section>
+    <section class="panel"><h2>Email notifications</h2>
+      <p class="note" style="margin-bottom:12px">Emails will be sent from your hub’s Gmail (${esc(h.email)}) once it’s connected, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
+      ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${S.notif[k] ? ' checked' : ''}>${l}</label>`).join('')}
+</section>
+    <section class="panel"><h2>Security and handover</h2>
+      <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
+      <p class="note" style="margin:12px 0">When leadership changes: pass on the hub email login and its backup codes, change the password, then sign out all devices so last year’s team is logged out.</p>
+      <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="signoutAll">${svg('lock')}Sign out of all devices</button></div></section>
+  </div></div>`;
+};
+
+VIEWS.admin = () => `<div class="cols">
+  <section class="panel" style="grid-column:1/-1"><h2>Hubs waiting for approval</h2>
+    ${S.pending.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Hub</th><th>Location</th><th>Hub email</th><th>Requested</th><th><span class="mute">Decision</span></th></tr></thead><tbody>
+    ${S.pending.map(p => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.city)}, ${esc(p.country)}</td><td>${esc(p.email)}</td><td>${fmt(p.date)}</td><td><span class="bar" style="margin:0;flex-wrap:nowrap"><button class="btn" data-act="approve" data-id="${p.id}">Approve</button><button class="btn ghost danger" data-act="decline" data-id="${p.id}">Decline</button></span></td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="mute">No requests waiting.</p>'}</section>
+  <section class="panel"><h2>Hubs on the platform</h2><p class="big">${S.approvedCount}<small>approved hubs</small></p></section>
+  <section class="panel"><h2>Global admins</h2><div class="li"><span class="av">You</span><span class="t"><b>You</b><small>Can approve hubs and post announcements. Cannot see inside hubs’ data.</small></span></div>
+    <p class="note" style="margin-top:10px">Admins are added in the database (see the README).</p></section>
+  ${H() ? '' : `<section class="panel"><h2>Announcements</h2><p class="note">Post to every hub from <a href="#messages">Messages</a>, in “All hubs”.</p></section>`}
+</div>`;
+
+/* ---------- Forms ---------- */
+function memberForm(id) {
+  const m = mem(id) || { name: '', role: 'Member', status: 'Active', email: '', phone: '', location: '', focus: '', joined: today(), birthday: '', notes: '' };
+  open(id ? 'Edit member' : 'Add member', `<div class="fields">
+    <label class="full">Full name<input id="f-name" name="name" value="${esc(m.name)}" required></label>
+    <label>Role<select id="f-role" name="role">${opts(ROLES, m.role)}</select></label>
+    <label>Activity status<select id="f-status" name="status">${opts(Object.keys(STATUS), m.status)}</select></label>
+    <label>Email<input id="f-email" name="email" type="email" value="${esc(m.email)}" required></label>
+    <label>Phone<input id="f-phone" name="phone" type="tel" value="${esc(m.phone)}"></label>
+    <label>Neighbourhood<input id="f-loc" name="location" value="${esc(m.location)}"></label>
+    <label>Focus area<input id="f-focus" name="focus" value="${esc(m.focus)}"></label>
+    <label>Birthday<input id="f-bday" name="birthday" type="date" value="${esc(m.birthday)}" max="${today()}" required></label>
+    <label>Joined<input id="f-joined" name="joined" type="date" value="${esc(m.joined)}"></label>
+    <label>Toplink access<select id="f-toplink" name="toplink">${opts([['yes', 'Yes'], ['no', 'No']], m.toplink ? 'yes' : 'no')}</select></label>
+    <p class="note full">Members move to Alumni automatically on their ${AGE_LIMIT}th birthday. If someone leaves earlier, change their status by hand.</p>
+    <label class="full">Notes<textarea id="f-notes" name="notes">${esc(m.notes)}</textarea></label></div>`,
+    { ok: id ? 'Save' : 'Add member', cb: fd => {
+      const d = Object.fromEntries(fd); d.toplink = d.toplink === 'yes';
+      let m = mem(id); if (m) Object.assign(m, d); else { m = { id: uid(), ...d }; S.members.push(m); toast(`${d.name} added`); }
+      const moved = autoAlumni(); if (moved.length) toast(`${moved.map(m => m.name).join(', ')} is ${AGE_LIMIT} or older, so moved to Alumni`);
+      saveMembers([...new Set([m, ...moved])]);
+    } });
+}
+function projectForm(id) {
+  const p = proj(id) || { name: '', desc: '', lead: S.members[0]?.id, team: [], due: '', status: 'Planning' };
+  const ms = S.members.filter(m => m.status !== 'Alumni' || p.team.includes(m.id));
+  open(id ? 'Edit project' : 'New project', `<div class="fields">
+    <label class="full">Project name<input id="pf-name" name="name" value="${esc(p.name)}" required></label>
+    <label>Lead<select id="pf-lead" name="lead">${opts(ms.map(m => [m.id, m.name]), p.lead)}</select></label>
+    <label>Due date<input id="pf-due" name="due" type="date" value="${esc(p.due)}"></label>
+    <label class="full">Description<textarea id="pf-desc" name="desc">${esc(p.desc)}</textarea></label></div>
+    <div><b style="font-size:14px">Team</b><div class="checks">${ms.map(m => `<label><input type="checkbox" name="team" value="${m.id}"${p.team.includes(m.id) ? ' checked' : ''}>${esc(m.name)}</label>`).join('')}</div></div>
+    <label class="check"><input type="checkbox" id="pf-notify" name="notify"${S.notif.added ? ' checked' : ''}><span>Notify by email<br><small class="mute">People newly added to the team get an email with the project description, lead and due date.</small></span></label>`,
+    { ok: id ? 'Save' : 'Create project', cb: fd => {
+      const d = { name: fd.get('name'), lead: fd.get('lead'), due: fd.get('due'), desc: fd.get('desc'), team: fd.getAll('team') };
+      if (d.lead && !d.team.includes(d.lead)) d.team.unshift(d.lead);
+      const added = d.team.filter(m => !p.team.includes(m));
+      let pr = proj(id);
+      if (pr) Object.assign(pr, d);
+      else { pr = { id: uid(), status: 'Planning', tasks: [], history: [{ date: today(), to: 'Planning' }], ...d }; S.projects.push(pr); location.hash = 'project-' + pr.id; }
+      save(() => db.saveProject(pr, H()));
+      if (fd.has('notify') && added.length) sendEmails(added, `You’ve been added to ${d.name}`);
+    } });
+}
+// Email goes out through the hub's Gmail once that connection is built (next update). Until then, say so.
+function sendEmails(ids, subject) {
+  if (ids.map(mem).filter(Boolean).length) setTimeout(() => toast('Saved. Email sending isn’t switched on yet, so no email went out.'), 50);
+}
+function taskEmail(p, t) {
+  const m = mem(t.owner), first = (m?.name || 'there').split(' ')[0];
+  return { subject: `New task: ${t.title || '(task title)'}`, body: `Hi ${first},\n\n${S.hub.name} assigned you a task on the project “${p.name}”:\n\n${t.title || '(task title)'}${t.due ? `\nDue: ${fmt(t.due, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}${t.details ? `\n\nDetails:\n${t.details}` : ''}\n\nQuestions? Just reply to this email.\n${S.hub.name}` };
+}
+function taskPreview() {
+  const box = $('#tk-prev'); if (!box) return;
+  const f = dform.elements, p = proj(box.dataset.p); // use .elements: form.title is the form's own title attribute
+  const t = { title: f.title.value.trim(), details: f.details.value.trim(), owner: f.owner.value, due: f.due.value };
+  const e = taskEmail(p, t), on = f.notify.checked;
+  box.hidden = !on;
+  box.innerHTML = `<small class="mute">Email preview (sending comes in the next update) · from ${esc(S.hub.email)} to ${esc(mem(t.owner)?.email || '')}</small><b>${esc(e.subject)}</b><p>${esc(e.body)}</p>`;
+  $('#tk-count').textContent = `${f.title.value.length}/120`;
+}
+function taskForm(pid, tid) {
+  const p = proj(pid), t = p.tasks.find(x => x.id === tid) || { title: '', details: '', owner: p.lead, due: '' };
+  open(tid ? 'Edit task' : 'New task', `<label>Task<input id="tk-title" name="title" maxlength="120" value="${esc(t.title)}" required placeholder="A short title, e.g. Book the venue"></label>
+    <small class="mute count" id="tk-count"></small>
+    <label>Details (optional)<textarea id="tk-details" name="details" maxlength="2000" placeholder="What needs doing, useful links, who to contact…">${esc(t.details || '')}</textarea></label>
+    <div class="fields"><label>Assigned to<select id="tk-owner" name="owner">${opts(p.team.map(m => [m, name(m)]), t.owner)}</select></label>
+      <label>Due date<input id="tk-due" name="due" type="date" value="${esc(t.due)}"></label></div>
+    <label class="check"><input type="checkbox" id="tk-notify" name="notify"${!tid && S.notif.assigned ? ' checked' : ''}><span>${tid ? 'Email the assignee about these changes' : 'Notify by email'}</span></label>
+    <div class="emailprev" id="tk-prev" data-p="${pid}"></div>`,
+    { ok: tid ? 'Save task' : 'Add task', cb: fd => {
+      const d = { title: fd.get('title').trim(), details: fd.get('details').trim(), owner: fd.get('owner'), due: fd.get('due') };
+      let task = p.tasks.find(x => x.id === tid);
+      if (task) Object.assign(task, d); else { task = { id: uid(), done: false, ...d }; p.tasks.push(task); }
+      save(() => db.saveTask(task, p.id, H()));
+      if (fd.has('notify')) sendEmails([d.owner], taskEmail(p, task).subject);
+    } });
+  taskPreview();
+}
+function eventForm(id, preset = {}) {
+  const e = evt(id) || { title: '', type: preset.project ? 'Project meeting' : 'Monthly meeting', date: preset.date || today(), start: '18:00', end: '19:00', location: '', meet: '', guests: preset.project ? proj(preset.project).team : S.members.filter(m => m.status === 'Active').map(m => m.id), hubs: [], extra: '', project: preset.project || '', notes: '' };
+  const ms = S.members.filter(m => m.status !== 'Alumni');
+  open(id ? 'Edit event' : 'New event', `<div class="fields">
+    <label class="full">Title<input id="ef-title" name="title" value="${esc(e.title)}" required></label>
+    <label>Type<select id="ef-type" name="type">${opts(Object.keys(ETYPES), e.type)}</select></label>
+    <label>Date<input id="ef-date" name="date" type="date" value="${esc(e.date)}" required></label>
+    <label>Starts<input id="ef-start" name="start" type="time" value="${esc(e.start)}" required></label>
+    <label>Ends<input id="ef-end" name="end" type="time" value="${esc(e.end)}" required></label>
+    <label class="full">Video call link (optional)<input id="ef-meet" name="meet" value="${esc(e.meet)}" maxlength="300" placeholder="e.g. meet.google.com/abc-defg-hij"><small class="mute">Once Google Calendar is connected, a Meet link will be created for you.</small></label>
+    <label class="full">Location (optional)<input id="ef-loc" name="location" value="${esc(e.location)}" placeholder="Address or room, for in-person events"></label>
+    <label class="full">Linked project<select id="ef-proj" name="project">${opts([['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project)}</select></label></div>
+    <div><div class="pickhead"><b>Invite members</b><span class="grow"></span>
+        <button type="button" class="btn ghost sm" data-act="checkAll" data-v="all">Invite all</button>
+        <button type="button" class="btn ghost sm" data-act="checkAll" data-v="active">Active only</button>
+        <button type="button" class="btn ghost sm" data-act="checkAll" data-v="none">Clear</button></div>
+      <div class="checks">${ms.map(m => `<label><input type="checkbox" name="guests" value="${m.id}" data-status="${esc(m.status)}"${e.guests.includes(m.id) ? ' checked' : ''}>${esc(m.name)}${m.status !== 'Active' ? ` <small class="mute">(${esc(m.status)})</small>` : ''}</label>`).join('')}</div></div>
+    <details class="multi"${e.hubs.length ? ' open' : ''}><summary><b>Invite other hubs</b> <span class="mute" id="hubcount">${e.hubs.length ? e.hubs.length + ' selected' : 'None selected'}</span></summary>
+      <input id="ef-hubsearch" type="search" placeholder="Search hubs" aria-label="Search hubs" data-filter="#hublist">
+      <div class="checks" id="hublist">${S.hubDirectory.map(h => `<label data-name="${esc(h.name.toLowerCase())}"><input type="checkbox" name="hubs" value="${esc(h.id)}"${e.hubs.includes(h.id) ? ' checked' : ''}><span>${esc(h.name)}<br><small class="mute">${esc(h.email)}</small></span></label>`).join('')}</div>
+      <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? '' : ' No other hubs yet.'}</p></details>
+    <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
+    <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
+    <p class="note">Invites aren’t emailed yet: that comes with the Google Calendar connection in the next update.</p>`,
+    { ok: id ? 'Save changes' : 'Create event', cb: fd => {
+      const d = Object.fromEntries(fd); d.guests = fd.getAll('guests'); d.hubs = fd.getAll('hubs'); d.meet = d.meet.trim();
+      if (d.end <= d.start) { toast('The end time must be after the start time.'); return false; }
+      if (id) {
+        const ev = evt(id); const resp = {}; d.guests.forEach(g => resp[g] = ev.resp[g] || 'none');
+        const hresp = {}; d.hubs.forEach(h => hresp[h] = ev.hresp?.[h] || 'none');
+        // Keep walk-ins' marks; newly invited guests start as absent
+        Object.assign(ev, d, { resp, hresp }); if (ev.att) { const att = {}; d.guests.forEach(g => att[g] = ev.att[g] || 'absent'); Object.entries(ev.att).forEach(([g, v]) => { if (!d.guests.includes(g) && v === 'present') att[g] = v; }); ev.att = att; }
+        save(() => db.saveEvent(ev, H()), 'Event updated');
+      } else {
+        const resp = {}; d.guests.forEach(g => resp[g] = 'none');
+        const isPast = d.date < today(); const att = isPast ? Object.fromEntries(d.guests.map(g => [g, 'absent'])) : null;
+        const ev = { id: uid(), ...d, resp, att, hresp: Object.fromEntries(d.hubs.map(h => [h, 'none'])) };
+        S.events.push(ev);
+        S.ui.cal = d.date.slice(0, 7);
+        save(() => db.saveEvent(ev, H()), isPast ? 'Past event added. Record attendance on the Attendance page.' : `Event created with ${d.guests.length} member${d.guests.length === 1 ? '' : 's'} invited`);
+      }
+    } });
+}
+function viewEvent(id) {
+  const e = evt(id); if (!e) return;
+  const t = tally(e), isPast = e.date < today();
+  const groups = ['yes', 'maybe', 'no', 'none'];
+  const p = e.project && proj(e.project);
+  open(esc(e.title), `<dl>
+    <dt>When</dt><dd>${fmt(e.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${time12(e.start)}–${time12(e.end)}</dd>
+    <dt>Type</dt><dd>${esc(e.type)}</dd>
+    ${e.meet ? `<dt>Video call</dt><dd><a href="${esc(meetHref(e.meet))}" target="_blank" rel="noopener noreferrer">${esc(e.meet)}</a></dd>` : ''}
+    ${e.location ? `<dt>Where</dt><dd>${esc(e.location)}</dd>` : ''}
+    ${p ? `<dt>Project</dt><dd><a href="#project-${p.id}" data-close>${esc(p.name)}</a></dd>` : ''}
+    ${e.extra ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
+    ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}</dl>
+    ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
+      <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1" aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
+      <p class="note">To add a walk-in, click their · box on the Attendance page.</p></div>`
+    : `<div><b>Replies</b> <span class="mute">· will sync from Google Calendar once it’s connected</span>
+      <div class="tally" style="margin:8px 0">${groups.map(g => pill(`${t[g]} ${RESP[g][0].toLowerCase()}`, RESP[g][1])).join('')}</div>
+      <ul class="guests">${e.guests.map(g => `<li>${av(g)}<span>${esc(name(g))}</span>${pill(RESP[e.resp[g] || 'none'][0], RESP[e.resp[g] || 'none'][1])}</li>`).join('')}</ul></div>`}
+    ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
+    { ok: '', left: `<button type="button" class="btn ghost" data-act="editEvent" data-id="${id}">Edit</button><button type="button" class="btn ghost danger" data-act="delEvent" data-id="${id}">${svg('trash')}Delete</button>` });
+}
+
+/* ---------- Import from a spreadsheet (members or projects) ---------- */
+// Each field: key, label, required, exact header names, words that also count if a header contains them
+const F = (k, label, req, alias, has = []) => ({ k, label, req, alias, has });
+const yesNo = v => { if (v === true || v === false) return v; const x = String(v).trim().toLowerCase();
+  if (/^(y|yes|true|1|x|✓|✔|☑|si|sí|oui|ja|has access|access|granted|enabled|active)$/.test(x)) return true;
+  if (/^(n|no|false|0|none|-|–|no access|not granted|disabled|inactive|non|nein)$/.test(x)) return false; return null; };
+const statusOf = v => { const x = String(v).trim().toLowerCase(); const k = Object.keys(STATUS).find(k => k.toLowerCase() === x); if (k) return k;
+  if (/(not|in|non)[\s-]?active|dormant/.test(x)) return 'Inactive'; if (/leave|break|pause|away/.test(x)) return 'On leave'; if (/alum|former/.test(x)) return 'Alumni'; if (/^active|current/.test(x)) return 'Active'; return ''; };
+const IMPORTERS = {
+  members: {
+    title: 'Import members', what: 'one member per row',
+    fields: [F('name', 'Full name', false, ['name', 'full name', 'member', 'member name']), F('first', 'First name', false, ['first name', 'firstname', 'given name', 'first']),
+      F('last', 'Last name', false, ['last name', 'lastname', 'surname', 'family name', 'last']), F('email', 'Email', true, ['email', 'e-mail', 'email address'], ['email', 'mail']),
+      F('birthday', 'Birthday', false, ['birthday', 'date of birth', 'dob', 'birth date'], ['birth', 'dob']), F('role', 'Role', false, ['role', 'position', 'title'], ['role', 'position']),
+      F('status', 'Activity status', false, ['status', 'activity status', 'activity'], ['status']), F('phone', 'Phone', false, ['phone', 'mobile', 'cell', 'telephone'], ['phone', 'mobile']),
+      F('location', 'Neighbourhood', false, ['neighbourhood', 'neighborhood', 'location', 'area'], ['neighbo']), F('focus', 'Focus area', false, ['focus', 'focus area', 'interests'], ['focus', 'interest']),
+      F('joined', 'Joined', false, ['joined', 'join date', 'date joined', 'start date'], ['joined']), F('toplink', 'Toplink access', false, ['toplink', 'toplink access', 'top link'], ['toplink'])],
+    check: col => (col('name') || col('first')) && col('email') ? '' : 'Choose which column holds the email, and which holds the name (or first name).',
+    sample: [['Hub member list'], [], ['First name', 'Last name', 'Email address', 'Date of Birth', 'Position', 'Mobile', 'Area', 'TopLink'],
+      ['Rosa', 'Martínez', 'rosa@example.com', '03/22/2000', 'Member', '206-555-0191', 'Georgetown', 'Yes'],
+      ['Kwame', 'Mensah', 'kwame@example.com', '11/05/1998', 'Member', '206-555-0192', 'Greenwood', 'No'],
+      ['Hannah', 'Brooks', 'hannah@example.com', '', '', '206-555-0199', 'Queen Anne', 'Yes'],
+      ['No', 'Email', '', '07/14/2001', 'Member', '', '', '']],
+    apply(rows, get, order) {
+      let added = 0, updated = 0, skipped = 0; const changes = [], warn = [];
+      const LABEL = { name: 'Name', email: 'Email', phone: 'Phone', location: 'Neighbourhood', focus: 'Focus area', birthday: 'Birthday', joined: 'Joined', role: 'Role', status: 'Status', toplink: 'Toplink access' };
+      const show = (k, v) => k === 'toplink' ? (v ? 'Yes' : 'No') : (k === 'birthday' || k === 'joined') && v ? fmt(v) : (v || '—');
+      rows.forEach((r, ri) => {
+        const nm = String(get(r, 'name') ?? '').trim() || [get(r, 'first'), get(r, 'last')].map(v => String(v ?? '').trim()).filter(Boolean).join(' ');
+        const email = String(get(r, 'email') ?? '').trim().toLowerCase();
+        if (!nm || !email) { skipped++; warn.push(`Row ${ri + 1}: skipped, missing ${nm ? 'email' : 'name'}`); return; }
+        const d = { name: nm, email };
+        ['phone', 'location', 'focus'].forEach(k => { const v = get(r, k); if (v !== undefined && String(v).trim()) d[k] = String(v).trim(); });
+        const b = toISO(get(r, 'birthday'), order); if (b) d.birthday = b;
+        const j = toISO(get(r, 'joined'), order); if (j) d.joined = j;
+        // Values we can't read are left as they are (and listed), never guessed
+        const role = String(get(r, 'role') ?? '').trim();
+        if (role) { const x = ROLES.find(x => x.toLowerCase() === role.toLowerCase()) || (/vice/i.test(role) ? 'Vice-Curator' : /curator/i.test(role) ? 'Curator' : /impact/i.test(role) ? 'Impact Officer' : /alum/i.test(role) ? 'Alumni' : /member|shaper/i.test(role) ? 'Member' : ''); if (x) d.role = x; else warn.push(`${nm}: role “${role}” not recognised, left unchanged`); }
+        const st = String(get(r, 'status') ?? '').trim();
+        if (st) { const x = statusOf(st); if (x) d.status = x; else warn.push(`${nm}: status “${st}” not recognised, left unchanged`); }
+        const tl = get(r, 'toplink');
+        if (tl !== undefined && tl !== null && String(tl).trim() !== '') { const x = yesNo(tl); if (x !== null) d.toplink = x; else warn.push(`${nm}: Toplink value “${tl}” not recognised (use Yes or No), left unchanged`); }
+        let ex = S.members.find(m => m.email.toLowerCase() === email);
+        if (!ex) { const same = S.members.filter(m => m.name.toLowerCase() === nm.toLowerCase()); if (same.length === 1) { ex = same[0]; warn.push(`${nm}: matched by name (email in the file was different, so it was updated)`); } }
+        if (ex) {
+          const diff = Object.keys(d).filter(k => (ex[k] ?? '') !== d[k] && !(k === 'email' && (ex.email || '').toLowerCase() === d.email));
+          if (diff.length) changes.push(`${ex.name}: ${diff.map(k => `${LABEL[k]} ${show(k, ex[k])} → ${show(k, d[k])}`).join(', ')}`);
+          Object.assign(ex, d); updated++;
+        } else { S.members.push({ id: uid(), role: 'Member', status: 'Active', phone: '', location: '', focus: '', joined: today(), birthday: '', notes: '', toplink: false, ...d }); added++; changes.push(`${nm}: added as a new member`); }
+      });
+      const moved = autoAlumni(); moved.forEach(m => changes.push(`${m.name}: moved to Alumni (${AGE_LIMIT} or older)`));
+      saveMembers(S.members);
+      return { msg: `${added} new, ${updated} updated${skipped ? `, ${skipped} skipped` : ''}`, changes, warn };
+    }
+  },
+  projects: {
+    title: 'Import projects', what: 'one project per row',
+    fields: [F('name', 'Project name', true, ['project', 'project name', 'name', 'title'], ['project']), F('status', 'Status', false, ['status', 'stage'], ['status', 'stage']),
+      F('lead', 'Lead', false, ['lead', 'project lead', 'owner', 'manager'], ['lead']), F('team', 'Team members', false, ['team', 'members', 'team members'], ['team', 'member']),
+      F('due', 'Due date', false, ['due', 'due date', 'deadline', 'end date'], ['due', 'deadline']), F('desc', 'Description', false, ['description', 'details', 'summary', 'about'], ['desc', 'detail', 'summary'])],
+    check: col => col('name') ? '' : 'Choose which column holds the project name.',
+    sample: [['Project name', 'Status', 'Lead', 'Team members', 'Deadline', 'Description'],
+      ['Winter coat drive', 'In progress', 'Mei Chen', 'Mei Chen, yusuf@example.com, Hannah Brooks', '02/15/2027', 'Collect and give out 300 winter coats with two shelters.'],
+      ['Youth climate summit', 'Active', 'Priya Natarajan', '', '', 'Updated from the spreadsheet: now a two-day summit.'],
+      ['Civic hackathon', 'Idea', 'jonas@example.com', 'Jonas Lindqvist, Alex Unknown', '', 'Weekend hackathon with the city’s open data team.']],
+    apply(rows, get, order) {
+      let added = 0, updated = 0, skipped = 0; const unknown = new Set();
+      const who = v => { const x = String(v ?? '').trim().toLowerCase(); if (!x) return null; const m = S.members.find(m => m.email.toLowerCase() === x || m.name.toLowerCase() === x); if (!m) unknown.add(String(v).trim()); return m?.id || null; };
+      const statusOf = v => { const x = String(v ?? '').trim().toLowerCase(); if (!x) return '';
+        return Object.keys(PSTATUS).find(k => k.toLowerCase() === x) || ({ done: 'Completed', complete: 'Completed', finished: 'Completed', paused: 'On hold', hold: 'On hold', active: 'In progress', ongoing: 'In progress', started: 'In progress', idea: 'Planning', planned: 'Planning', 'not started': 'Planning' })[x] || 'Planning'; };
+      rows.forEach(r => {
+        const nm = String(get(r, 'name') ?? '').trim(); if (!nm) { skipped++; return; }
+        const d = {};
+        const st = statusOf(get(r, 'status')); if (st) d.status = st;
+        const lead = who(get(r, 'lead')); if (lead) d.lead = lead;
+        const teamRaw = String(get(r, 'team') ?? '').trim(); if (teamRaw) d.team = [...new Set(teamRaw.split(/[,;\n]/).map(who).filter(Boolean))];
+        const due = toISO(get(r, 'due'), order); if (due) d.due = due;
+        const desc = String(get(r, 'desc') ?? '').trim(); if (desc) d.desc = desc;
+        const ex = S.projects.find(p => p.name.toLowerCase() === nm.toLowerCase());
+        if (ex) {
+          if (d.status && d.status !== ex.status) ex.history.push({ date: today(), from: ex.status, to: d.status });
+          Object.assign(ex, d); if (ex.lead && !ex.team.includes(ex.lead)) ex.team.unshift(ex.lead); updated++;
+        } else {
+          const np = { id: uid(), name: nm, status: 'Planning', lead: S.members[0]?.id || '', team: [], due: '', desc: '', tasks: [], ...d };
+          if (np.lead && !np.team.includes(np.lead)) np.team.unshift(np.lead);
+          np.history = [{ date: today(), to: np.status }]; S.projects.push(np); added++;
+        }
+      });
+      const all = [...S.projects];
+      save(async () => { for (const p of all) await db.saveProject(p, H()); });
+      return `Imported: ${added} new, ${updated} updated${skipped ? `, ${skipped} skipped (no name)` : ''}${unknown.size ? `. Not found in Members, so left out: ${[...unknown].slice(0, 3).join(', ')}${unknown.size > 3 ? '…' : ''}` : ''}`;
+    }
+  }
+};
+let IMP = null;
+function importStart(kind) {
+  const I = IMPORTERS[kind]; IMP = { kind };
+  open(I.title, `<p>Upload a spreadsheet with ${I.what}. Excel (.xlsx) and CSV files work, and so does a Google Sheet downloaded as either. Column headings can be anywhere in the first few rows.</p>
+    <p><label class="btn ghost" for="impfile" style="font-size:16px">${svg('upload')}Choose a file</label><input type="file" id="impfile" accept=".csv,.xlsx,.xls" hidden></p>
+    <button type="button" class="linkbtn" data-act="impSample">Or try it with a sample spreadsheet</button>
+    <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
+}
+// The spreadsheet reader is loaded only when someone imports an Excel file
+const loadScript = src => new Promise((ok, no) => { if (window.XLSX) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+function parseCSV(text) {
+  const semi = !text.slice(0, 1000).includes(',') && text.includes(';');
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === (semi ? ';' : ',')) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+async function readSheet(file) {
+  try {
+    if (/\.csv$/i.test(file.name)) return importMap(parseCSV((await file.text()).replace(/^\uFEFF/, '')), file.name);
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+    const sheets = wb.SheetNames.map(n => ({ n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) })).filter(x => x.rows.length);
+    if (!sheets.length) return toast('That file has no rows.');
+    IMP.sheets = sheets; IMP.file = file.name;
+    const best = sheets.reduce((a, b) => b.rows.length > a.rows.length ? b : a); // start with the fullest sheet
+    importMap(best.rows, file.name, best.n);
+  } catch (err) { toast('That file couldn’t be read. Try saving it as .xlsx or .csv.'); }
+}
+function toISO(v, order) {
+  if (v === '' || v == null) return '';
+  if (v instanceof Date) return isNaN(v) ? '' : iso(v);
+  if (typeof v === 'number') { const x = new Date(Math.round((v - 25569) * 864e5)); return `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`; }
+  const s = String(v).trim(); let m;
+  if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/))) {
+    let [a, b, y] = [+m[1], +m[2], +m[3]]; if (y < 100) y += y > new Date().getFullYear() % 100 ? 1900 : 2000;
+    const [mo, d] = order === 'dmy' ? [b, a] : [a, b]; if (mo > 12 || d > 31) return '';
+    return `${y}-${pad(mo)}-${pad(d)}`;
+  }
+  const x = new Date(s); return isNaN(x) ? '' : iso(x);
+}
+const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z]/g, '');
+const exactField = (f, h) => f.alias.some(a => norm(a) === norm(h));
+const looseField = (f, h) => f.has.some(k => norm(h).includes(k));
+function importMap(rows, label, sheet) {
+  const I = IMPORTERS[IMP.kind];
+  // Find the heading row: the row in the first 10 that matches the most field names
+  let hi = 0, best = -1;
+  rows.slice(0, 10).forEach((r, i) => { const sc = I.fields.filter(f => r.some(h => exactField(f, h) || looseField(f, h))).length * 10 + r.filter(v => String(v ?? '').trim()).length / 100; if (sc > best) { best = sc; hi = i; } });
+  const head = (rows[hi] || []).map(h => h instanceof Date ? iso(h) : String(h ?? '').trim());
+  const data = rows.slice(hi + 1).filter(r => r.some(v => String(v ?? '').trim()));
+  if (!head.some(Boolean) || !data.length) { toast('No rows found under the column headings.'); return; }
+  Object.assign(IMP, { head, data, label });
+  const used = new Set();
+  const guess = f => { let i = head.findIndex((h, j) => !used.has(j) && exactField(f, h)); if (i < 0) i = head.findIndex((h, j) => !used.has(j) && looseField(f, h)); if (i >= 0) used.add(i); return String(i); };
+  const picks = I.fields.map(f => [f, guess(f)]);
+  open('Match your columns', `<p class="note">From <b>${esc(label)}</b>: ${data.length} rows${hi ? ` (headings found on row ${hi + 1})` : ''}. We matched the columns we recognised. Check them, then import.</p>
+    ${IMP.sheets?.length > 1 ? `<label>Sheet<select id="map-sheet" data-change="impSheet">${opts(IMP.sheets.map(x => x.n), sheet)}</select></label>` : ''}
+    <div class="maprows">${picks.map(([f, g]) => `<label>${f.label}${f.req ? ' *' : ''}<select id="map-${f.k}" name="map-${f.k}">${opts([['', '— Don’t import —'], ...head.map((h, i) => [String(i), h || `Column ${i + 1}`])], g)}</select></label>`).join('')}</div>
+    <label>Dates in your file look like<select id="map-dates" name="dates">${opts([['mdy', 'Month/Day/Year (03/22/2000)'], ['dmy', 'Day/Month/Year (22/03/2000)']], 'mdy')}</select></label>
+    <div><b style="font-size:14px">Preview of your file</b><div class="tablewrap" style="margin-top:6px"><table class="mini"><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.slice(0, 3).map(r => `<tr>${head.map((_, i) => `<td>${esc(r[i] instanceof Date ? iso(r[i]) : r[i])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+    <p class="err" id="imperr" role="alert"></p>`,
+    { ok: `Import ${data.length} rows`, cb: fd => {
+      const col = k => fd.get('map-' + k);
+      const problem = I.check(col);
+      if (problem) { $('#imperr').textContent = problem; $('#imperr').scrollIntoView({ block: 'nearest' }); return false; }
+      const res = I.apply(IMP.data, (r, k) => col(k) ? r[+col(k)] : undefined, fd.get('dates'));
+      IMP = null;
+      if (typeof res === 'string') setTimeout(() => toast(res), 50);
+      else setTimeout(() => { render(); open('Import finished', `<p class="big" style="font-size:28px">${esc(res.msg)}</p>
+        ${res.warn.length ? `<div><b style="color:var(--warn)">Check these (${res.warn.length})</b><ul class="reslist">${res.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+        <div><b>What changed (${res.changes.length})</b><ul class="reslist">${res.changes.map(c => `<li>${esc(c)}</li>`).join('') || '<li class="mute">Nothing needed changing: the file matched what’s already in the app.</li>'}</ul></div>`, { ok: '' }); }, 50);
+    } });
+}
+
+/* ---------- Actions ---------- */
+function authError(id, err) { const el = $(id); if (el) el.textContent = err.message || String(err); else toast(err.message || String(err)); }
+const here = () => location.origin + location.pathname;
+async function google() {
+  const { error } = await db.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } });
+  if (error) toast(error.message);
+}
+const A = {
+  menu: () => document.body.classList.toggle('menu'),
+  back: () => {
+    const r = S.ui.route, parent = r.startsWith('member-') ? 'members' : r.startsWith('project-') ? 'projects' : 'home';
+    let to = HIST.pop(); while (to === r) to = HIST.pop();
+    goingBack = true; location.hash = to || parent;
+  },
+  colsForm: () => open('Customise columns', `<p class="note">Choose which columns show on the Members page. Name is always shown.</p>
+    <div class="checks">${Object.entries(MCOLS).map(([k, c]) => `<label><input type="checkbox" name="cols" value="${k}"${S.hub.memberCols.includes(k) ? ' checked' : ''}>${c.label}</label>`).join('')}</div>`,
+    { ok: 'Save columns', cb: fd => { const keep = fd.getAll('cols'); S.hub.memberCols = [...S.hub.memberCols.filter(k => keep.includes(k)), ...keep.filter(k => !S.hub.memberCols.includes(k))]; saveHub({ memberCols: S.hub.memberCols }); } }),
+  importStart: d => importStart(d.kind || 'members'),
+  impSample: () => importMap(IMPORTERS[IMP.kind].sample, 'sample spreadsheet'),
+  taskForm: d => taskForm(d.p, d.t),
+  signout: () => { db.sb.auth.signOut().finally(() => { location.hash = 'welcome'; boot(); }); },
+  google: () => google(),
+  forgot: () => open('Reset your password', `<label>Hub email<input id="fp-email" name="email" type="email" value="${esc($('#lemail')?.value || '')}" required></label><p class="note">We’ll email a link to choose a new password.</p>`,
+    { ok: 'Send link', cb: fd => { db.sb.auth.resetPasswordForEmail(fd.get('email'), { redirectTo: here() }).then(({ error }) => toast(error ? error.message : 'Check the hub inbox for the reset link.')); } }),
+  recheck: () => boot(),
+  memberForm: d => memberForm(d.id),
+  delMember: d => confirmBox('Remove member?', `${esc(name(d.id))} will be removed from the hub, its projects and attendance records. This can’t be undone.`, 'Remove', () => {
+    save(() => db.deleteMember(d.id));
+    S.members = S.members.filter(m => m.id !== d.id);
+    S.projects.forEach(p => { p.team = p.team.filter(x => x !== d.id); });
+    S.events.forEach(e => { e.guests = e.guests.filter(x => x !== d.id); delete e.resp[d.id]; if (e.att) delete e.att[d.id]; });
+    location.hash = 'members'; toast('Member removed');
+  }),
+  att: d => {
+    const e = evt(d.e); const order = ['present', 'absent', 'excused'];
+    if (!e.guests.includes(d.m)) { if (e.att[d.m]) delete e.att[d.m]; else e.att[d.m] = 'present'; } // walk-ins: present or not there
+    else e.att[d.m] = order[(order.indexOf(e.att[d.m]) + 1) % 3];
+    save(() => db.saveEvent(e, H()));
+    if (d.reopen) { render(); viewEvent(d.e); } else render();
+  },
+  projectForm: d => projectForm(d.id),
+  delProject: d => confirmBox('Delete project?', `“${esc(proj(d.id).name)}” and its tasks will be deleted. Meetings stay on the calendar.`, 'Delete', () => {
+    save(() => db.deleteProject(d.id));
+    S.projects = S.projects.filter(p => p.id !== d.id); S.events.forEach(e => { if (e.project === d.id) e.project = ''; });
+    location.hash = 'projects'; toast('Project deleted');
+  }),
+  delTask: d => { const p = proj(d.p); p.tasks = p.tasks.filter(t => t.id !== d.t); render(); save(() => db.deleteTask(d.t)); },
+  eventForm: d => { if (S.auth) eventForm(null, { date: d.date, project: d.project }); },
+  viewEvent: d => viewEvent(d.id),
+  editEvent: d => { dlg.close(); eventForm(d.id); },
+  delEvent: d => { dlg.close(); confirmBox('Delete event?', `“${esc(evt(d.id).title)}” will be removed from the Google Calendar and guests will be told it’s cancelled.`, 'Delete event', () => { save(() => db.deleteEvent(d.id)); S.events = S.events.filter(e => e.id !== d.id); toast('Event deleted'); }); },
+  checkAll: d => dform.querySelectorAll('input[name=guests]').forEach(c => { c.checked = d.v === 'all' || (d.v === 'active' && c.dataset.status === 'Active'); }),
+  editHome: () => { S.ui.edit = !S.ui.edit; render(); },
+  boxMove: d => { const o = S.hub.home, i = o.indexOf(d.k), j = i + +d.d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveHub({ home: o }); render(); document.querySelector(`[data-box="${d.k}"] [data-d="${d.d}"]:not([disabled])`)?.focus(); },
+  boxRemove: d => { S.hub.home = S.hub.home.filter(k => k !== d.k); saveHub({ home: S.hub.home }); render(); toast(`${BOXES[d.k].title} removed. You can add it back any time.`); },
+  boxAdd: d => { S.hub.home.push(d.k); saveHub({ home: S.hub.home }); render(); },
+  boxReset: () => { S.hub.home = [...DEFAULT_HOME]; saveHub({ home: S.hub.home }); render(); },
+  calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
+  folder: d => { S.ui.folder = d.id; render(); },
+  folderForm: () => open('New folder', `<label>Folder name<input id="fo-name" name="name" required></label>`, { ok: 'Create', cb: fd => { const f = { id: uid(), name: fd.get('name').trim(), files: [] }; S.folders.push(f); S.ui.folder = f.id; save(() => db.createFolder(f, H(), S.folders.length)); } }),
+  delFile: d => { const f = S.folders.find(x => x.id === d.f); const file = f.files.find(x => x.id === d.id); confirmBox('Delete file?', `“${esc(file.name)}” will be deleted for everyone in the hub.`, 'Delete', () => { save(() => db.deleteFile(d.id)); f.files = f.files.filter(x => x.id !== d.id); toast('File deleted'); }); },
+  conv: d => { S.ui.conv = d.id; render(); },
+  // Announcements are signed by the admin's own hub, so a reply goes to a private conversation with it
+  replyPriv: d => save(async () => {
+    const ch = S.convs.find(x => x.kind === 'channel'), m = ch.msgs[+d.i];
+    const id = await db.startConversation(m.hub);
+    await refreshConvs();
+    S.ui.conv = id; S.ui.draft = `Re: “${m.text.slice(0, 60)}${m.text.length > 60 ? '…' : ''}” `; render(); $('#msgtext')?.focus();
+  }),
+  convForm: () => {
+    const have = S.convs.map(c => c.other); const list = S.hubDirectory.filter(h => !have.includes(h.id)).map(h => [h.id, `${h.name} (${[h.city, h.country].filter(Boolean).join(', ')})`]);
+    open('New conversation', list.length ? `<label>Hub<select id="cv-hub" name="hub">${opts(list)}</select></label><p class="note">Every approved hub is listed.</p>` : `<p>${S.hubDirectory.length ? 'You already have a conversation with every hub.' : 'No other hubs are on Hubkeeper yet.'}</p>`,
+      { ok: list.length ? 'Start' : '', cb: fd => {
+        // Keep the dialog open until the conversation exists, so nothing gets typed into the wrong one
+        const btn = dform.querySelector('button[value=ok]'); btn.disabled = true;
+        db.startConversation(fd.get('hub')).then(async id => { await refreshConvs(); S.ui.conv = id; dlg.close(); render(); $('#msgtext')?.focus(); })
+          .catch(err => { btn.disabled = false; toast(err.message); });
+        return false;
+      } });
+  },
+  preset: d => { S.hub.theme = { ...THEMES[+d.i] }; saveHub({ theme: S.hub.theme }); applyTheme(); render(); toast(`${THEMES[+d.i].name} theme applied`); },
+  logoRemove: () => { S.hub.logo = ''; saveHub({ logo: '' }); render(); },
+  signoutAll: () => confirmBox('Sign out of all devices?', 'Everyone signed in to this hub account, including you, will be signed out. Do this after the hub email password has been changed at leadership handover.', 'Sign out everywhere', () => { db.sb.auth.signOut({ scope: 'global' }).finally(() => { location.hash = 'login'; boot().then(() => toast('All devices signed out')); }); }),
+  approve: d => { const p = S.pending.find(x => x.id === d.id); save(async () => { await db.reviewHub(d.id, true); Object.assign(S, await db.loadAdmin()); render(); }, `${p.name} approved. Their hub opens the next time they sign in.`); },
+  decline: d => { const p = S.pending.find(x => x.id === d.id); confirmBox('Decline this hub?', `${esc(p.name)} will see that their request wasn’t approved, and can send a new one.`, 'Decline', () => { save(async () => { await db.reviewHub(d.id, false); Object.assign(S, await db.loadAdmin()); render(); }, 'Request declined'); }); }
+};
+
+const FORMS = {
+  login: async fd => {
+    const { error } = await db.sb.auth.signInWithPassword({ email: fd.get('email'), password: fd.get('password') });
+    if (error) return authError('#loginerr', error.message === 'Invalid login credentials' ? 'That email and password don’t match an account.' : error);
+    location.hash = 'home'; boot();
+  },
+  // Hub details are kept in the browser while the person signs in (Google sends them away and back)
+  register: async (fd, f, via) => {
+    const hub = { name: fd.get('name').trim(), city: fd.get('city').trim(), country: fd.get('country') };
+    localStorage.setItem('hk.pendingHub', JSON.stringify(hub));
+    if (S.phase === 'nohub') return boot();
+    if (via === 'google') return google();
+    const email = fd.get('email'), password = fd.get('password');
+    if (!email || !password) return authError('#regerr', 'Enter the hub email and a password, or use Continue with Google.');
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } });
+    if (error) return authError('#regerr', error);
+    if (data.session) return boot();
+    open('Confirm the hub email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, then sign in. Your request is sent when you first sign in.</p>`, { ok: '' });
+  },
+  newpass: async fd => {
+    const { error } = await db.sb.auth.updateUser({ password: fd.get('password') });
+    if (error) return toast(error.message);
+    toast('Password saved'); location.hash = 'home'; boot();
+  },
+  msg: (fd, f) => { const c = S.convs.find(x => x.id === f.dataset.id), text = fd.get('text').trim(); if (!text) return; const asAdmin = c.kind === 'channel'; c.msgs.push({ from: asAdmin ? 'Global admin' : S.hub.name, hub: H(), text, at: db.localStamp(Date.now()) }); save(() => db.sendMessage(c.id, text, H(), asAdmin)); render(); $('#msgtext')?.focus(); },
+  hub: fd => { const d = Object.fromEntries(fd); Object.assign(S.hub, d); render(); saveHub(d).then(() => toast('Hub details saved')); }
+};
+
+const CHANGES = {
+  impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
+  notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },
+  asHub: el => { S.ui.asHub = el.checked; render(); },
+  memberStatus: el => { const m = mem(el.dataset.id); m.status = el.value; saveMembers([m]); render(); toast(`Status changed to ${el.value}`); },
+  projStatus: el => { const p = proj(el.dataset.id); if (p.status !== el.value) { p.history.push({ date: today(), from: p.status, to: el.value }); p.status = el.value; save(() => db.setProjectStatus(p.id, p.status)); render(); toast(`Status changed to ${el.value}`); } },
+  task: el => { const t = proj(el.dataset.p).tasks.find(x => x.id === el.dataset.t); t.done = el.checked; save(() => db.saveTask(t, el.dataset.p, H())); render(); }
+};
+
+/* ---------- Events ---------- */
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-act]');
+  if (a) { e.preventDefault(); A[a.dataset.act]?.(a.dataset, e); return; }
+  const g = e.target.closest('[data-go]');
+  if (g) location.hash = g.dataset.go;
+  if (e.target.closest('#side a')) document.body.classList.remove('menu');
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('[data-go]')) location.hash = e.target.dataset.go;
+  if (e.key === 'Escape') document.body.classList.remove('menu');
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.input) { S.ui[t.dataset.input] = t.value; render(); }
+  if (t.form === dform && $('#tk-prev')) taskPreview();
+  if (t.dataset.filter) { const q = t.value.toLowerCase(); document.querySelectorAll(t.dataset.filter + ' label').forEach(l => { l.hidden = !l.dataset.name.includes(q); }); }
+  if (t.dataset.live) { S.hub.theme = { ...S.hub.theme, name: 'Custom', [t.dataset.live]: t.value }; applyTheme(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.change) CHANGES[t.dataset.change]?.(t);
+  if (t.dataset.live) { saveHub({ theme: S.hub.theme }); render(); }
+  if (t.form === dform && $('#tk-prev')) taskPreview();
+  if (t.name === 'hubs') { const n = dform.querySelectorAll('input[name=hubs]:checked').length; $('#hubcount').textContent = n ? n + ' selected' : 'None selected'; }
+  if (t.id === 'impfile' && t.files[0]) readSheet(t.files[0]);
+  if (t.id === 'logoUp' && t.files[0]) {
+    const f = t.files[0];
+    if (f.size > 1e6) { toast('That image is over 1 MB. Try a smaller one.'); return; }
+    const r = new FileReader(); r.onload = () => { S.hub.logo = String(r.result); render(); saveHub({ logo: S.hub.logo }).then(() => toast('Logo updated')); }; r.readAsDataURL(f);
+  }
+});
+document.addEventListener('submit', e => {
+  const f = e.target; if (f === dform || !f.dataset.form) return;
+  e.preventDefault(); FORMS[f.dataset.form]?.(new FormData(f), f, e.submitter?.value);
+});
+document.addEventListener('dragstart', e => { const c = e.target.closest?.('[data-box]'); if (!c) return; S.ui.drag = c.dataset.box; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.dataset.box); });
+document.addEventListener('dragend', () => { S.ui.drag = ''; document.querySelectorAll('.dragging,.over').forEach(x => x.classList.remove('dragging', 'over')); });
+document.addEventListener('dragover', e => { const c = e.target.closest?.('[data-box]'); if (!c || !S.ui.drag) return; e.preventDefault(); document.querySelectorAll('.over').forEach(x => x !== c && x.classList.remove('over')); if (c.dataset.box !== S.ui.drag) c.classList.add('over'); });
+document.addEventListener('drop', e => {
+  const c = e.target.closest?.('[data-box]'); if (!c || !S.ui.drag) return; e.preventDefault();
+  const o = S.hub.home, from = o.indexOf(S.ui.drag), to = o.indexOf(c.dataset.box);
+  if (from < 0 || to < 0 || from === to) return;
+  o.splice(to, 0, o.splice(from, 1)[0]); S.ui.drag = ''; saveHub({ home: o }); render();
+});
+addEventListener('hashchange', route);
+
+/* ---------- Start ---------- */
+async function refreshConvs() {
+  S.convs = await db.loadConversations(H(), S.hubDirectory);
+}
+let live = null;
+// Work out who is signed in and load what they can see. Called at start and after any sign-in change.
+async function boot() {
+  const ui = S?.ui || fresh().ui, phase = S?.phase;
+  S = fresh(); S.ui = ui;
+  if (phase === 'recovery') S.phase = 'recovery';
+  try {
+    const me = await db.whoAmI();
+    if (me) Object.assign(S, { admin: me.admin, email: me.user.email, provider: me.user.app_metadata?.provider || 'email' });
+    if (S.phase === 'recovery') { /* stay on the new-password page */ }
+    else if (!me) S.phase = 'out';
+    else if (!me.hub || me.hub.status === 'declined') {
+      const p = pendingHub();
+      if (p.name) {
+        localStorage.removeItem('hk.pendingHub');
+        try { await db.registerHub(p.name, p.city, p.country); return boot(); }
+        catch (err) { localStorage.setItem('hk.pendingHub', JSON.stringify(p)); setTimeout(() => authError('#regerr', err.message.includes('hubs_name_unique') ? 'A hub with that name is already registered.' : err), 50); }
+      }
+      S.declined = me.hub?.status === 'declined';
+      S.phase = 'nohub';
+    } else if (me.hub.status === 'pending') { S.phase = 'pending'; S.hub.name = me.hub.name; }
+    else {
+      const moved = await db.ageOutMine();
+      Object.assign(S, await db.loadHub(me.hub));
+      // Past events without a register yet start with every guest marked absent (saved once someone changes a mark)
+      S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
+      S.phase = 'in';
+      if (moved.length) setTimeout(() => toast(`${moved.join(', ')} turned ${AGE_LIMIT} and moved to Alumni automatically`), 300);
+    }
+    // Global admins can always reach the admin page, even before their own hub is set up or approved
+    if (S.admin && (S.phase === 'nohub' || S.phase === 'pending')) { S.phase = 'in'; S.hub = blankHub(); }
+    if (S.phase === 'in') {
+      if (!H()) { S.hubDirectory = await db.sb.rpc('hub_directory').then(r => r.data || []); await refreshConvs(); }
+      if (S.admin) Object.assign(S, await db.loadAdmin());
+      if (!S.convs.some(c => c.id === S.ui.conv)) S.ui.conv = S.convs[0]?.id || '';
+      live ??= db.onNewMessage(() => refreshConvs().then(render).catch(console.error));
+    }
+  } catch (err) {
+    console.error(err);
+    S.phase = 'out';
+    setTimeout(() => toast('Hubkeeper couldn’t reach the database. Check your connection and reload.'), 50);
+  }
+  S.auth = S.phase === 'in';
+  applyTheme(); route();
+}
+
+S = fresh();
+if (!db.configured) {
+  $('#main').innerHTML = `<div class="auth"><div class="authcard"><h1>Almost there</h1><p>Hubkeeper isn’t connected to a database yet. Copy <code>.env.example</code> to <code>.env.local</code> and fill in your Supabase project’s URL and publishable key (see the README).</p></div></div>`;
+} else {
+  route();
+  db.sb.auth.onAuthStateChange(event => {
+    // Supabase asks that no other calls happen inside this callback, so act on the next tick
+    if (event === 'PASSWORD_RECOVERY') setTimeout(() => { S.phase = 'recovery'; boot(); });
+    else if (event === 'SIGNED_OUT' && S.phase !== 'out') setTimeout(() => { location.hash = 'welcome'; boot(); });
+  });
+  boot();
+}
+}
