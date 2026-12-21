@@ -199,6 +199,7 @@ function render() {
   $('#main').innerHTML = v(r.slice(base.length + 1));
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
+  if (S.phase === 'out' && (base === 'login' || base === 'register')) mountGoogle();
 }
 function toast(msg) {
   const t = $('#toast'), host = dlg.open ? dlg : document.body; // inside an open dialog so it isn't hidden behind it
@@ -263,7 +264,7 @@ VIEWS.login = () => `<div class="auth"><form class="authcard" data-form="login">
   <a href="#welcome" class="back">← Back</a>
   <h1>Sign in to your hub</h1>
   <p class="mute">Use your hub’s shared email account.</p>
-  <button type="button" class="btn gbtn" data-act="google"><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>Continue with Google</button>
+  <div class="gsi" data-gsi><button type="button" class="btn gbtn" data-act="google"><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>Continue with Google</button></div>
   <div class="or">or use email and password</div>
   <label>Hub email<input id="lemail" name="email" type="email" autocomplete="username" placeholder="hub@example.com" required></label>
   <label>Password<input id="lpass" name="password" type="password" autocomplete="current-password" required></label>
@@ -284,7 +285,7 @@ VIEWS.register = () => {
   <label>Hub name<input id="rname" name="name" required maxlength="120" placeholder="e.g. Lisbon Hub" value="${esc(p.name)}"></label>
   <div class="fields"><label>City<input id="rcity" name="city" required maxlength="120" value="${esc(p.city)}"></label><label>Country<select id="rcountry" name="country" required>${opts([['', 'Choose a country'], ...COUNTRIES], p.country || '')}</select></label></div>
   ${inside ? `<button class="btn full">Send request</button>` : `
-  <button class="btn gbtn full" name="via" value="google">${GOOGLE_ICON}Continue with Google</button>
+  <div class="gsi" data-gsi><button class="btn gbtn full" name="via" value="google">${GOOGLE_ICON}Continue with Google</button></div>
   <div class="or">or, if the hub email isn’t a Google account</div>
   <label>Hub email<input id="remail" name="email" type="email" autocomplete="username" placeholder="hub@example.com"></label>
   <label>Choose a password<input id="rpass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters"></label>
@@ -894,6 +895,42 @@ function importMap(rows, label, sheet) {
 }
 
 /* ---------- Actions ---------- */
+/* ---------- Google sign-in ---------- */
+// Google's own "Sign in with Google" button, so Google's window names hubkeeper.org rather than the
+// database's address. Google hands back a signed token and Supabase checks it. If Google's script
+// can't load (or no client ID is set), the plain button stays and uses the redirect sign-in instead.
+const GOOGLE_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+let gsiScript = null, nonce = '';
+const loadGsi = () => gsiScript ??= new Promise((ok, no) => {
+  const el = document.createElement('script');
+  el.src = 'https://accounts.google.com/gsi/client'; el.async = true;
+  el.onload = () => (window.google?.accounts?.id ? ok() : no()); el.onerror = () => { gsiScript = null; no(); };
+  document.head.append(el);
+});
+const sha256 = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('');
+async function mountGoogle() {
+  if (!GOOGLE_ID) return;
+  try { await loadGsi(); } catch { return; }
+  // A fresh one-time code each time: Google puts its hash in the token, Supabase checks it against this
+  const raw = crypto.randomUUID(), hashed = await sha256(raw);
+  const slots = document.querySelectorAll('[data-gsi]'); // look again: the page may have changed while loading
+  if (!slots.length) return;
+  nonce = raw;
+  window.google.accounts.id.initialize({ client_id: GOOGLE_ID, nonce: hashed, callback: googleDone, context: 'signin' });
+  slots.forEach(el => { const w = Math.min(400, Math.max(200, el.clientWidth || 320)); el.innerHTML = ''; window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'center', width: w }); });
+}
+async function googleDone({ credential }) {
+  // On the register page, keep the hub details so the request is sent once signed in
+  const f = $('form[data-form=register]');
+  if (f) {
+    const fd = new FormData(f), hub = { name: String(fd.get('name') || '').trim(), city: String(fd.get('city') || '').trim(), country: fd.get('country') || '' };
+    if (hub.name) localStorage.setItem('hk.pendingHub', JSON.stringify(hub));
+  }
+  const { error } = await db.sb.auth.signInWithIdToken({ provider: 'google', token: credential, nonce });
+  if (error) return authError(f ? '#regerr' : '#loginerr', error);
+  location.hash = 'home'; boot();
+}
+
 function authError(id, err) { const el = $(id); if (el) el.textContent = err.message || String(err); else toast(err.message || String(err)); }
 const here = () => location.origin + location.pathname;
 async function google() {
