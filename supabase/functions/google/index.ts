@@ -126,7 +126,7 @@ async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
   const t = (x: string) => x.slice(0, 5) + ':00';
   const body: any = {
     summary: e.title,
-    description: [e.notes, e.meet_url && !/meet\.google\.com\//.test(e.meet_url) ? `Video call: ${e.meet_url}` : '', `Sent from ${hub.name} on Hubkeeper · ${SITE}`].filter(Boolean).join('\n\n'),
+    description: [e.notes, e.meet_url && !/meet\.google\.com\//.test(e.meet_url) ? `Video call: ${e.meet_url}` : '', 'To reply, please use the Yes, No or Maybe links in this email, so your answer reaches the organiser (some email apps’ own Accept buttons don’t).', `Sent from ${hub.name} on Hubkeeper · ${SITE}`].filter(Boolean).join('\n\n'),
     location: e.location || undefined,
     start: { dateTime: `${e.date}T${t(e.start_time)}`, timeZone: link.timezone },
     end: { dateTime: `${e.date}T${t(e.end_time)}`, timeZone: link.timezone },
