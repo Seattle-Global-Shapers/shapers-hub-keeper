@@ -1031,7 +1031,9 @@ const FORMS = {
     if (via === 'google') return google();
     const email = fd.get('email'), password = fd.get('password');
     if (!email || !password) return authError('#regerr', 'Enter the hub email and a password, or use Continue with Google.');
-    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } });
+    // The hub details are stored on the account too, so the request still goes through if the
+    // confirmation link is opened on another device or browser
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here(), data: { pending_hub: hub } } });
     if (error) return authError('#regerr', error);
     if (data.session) return boot();
     open('Confirm the hub email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, then sign in. Your request is sent when you first sign in.</p>`, { ok: '' });
@@ -1117,10 +1119,14 @@ async function boot() {
     if (S.phase === 'recovery') { /* stay on the new-password page */ }
     else if (!me) S.phase = 'out';
     else if (!me.hub || me.hub.status === 'declined') {
-      const p = pendingHub();
+      const saved = me.user.user_metadata?.pending_hub, p = pendingHub().name ? pendingHub() : saved || {};
       if (p.name) {
         localStorage.removeItem('hk.pendingHub');
-        try { await db.registerHub(p.name, p.city, p.country); return boot(); }
+        try {
+          await db.registerHub(p.name, p.city, p.country);
+          if (saved) await db.sb.auth.updateUser({ data: { pending_hub: null } }); // sent: don't send it again after a decline
+          return boot();
+        }
         catch (err) { localStorage.setItem('hk.pendingHub', JSON.stringify(p)); setTimeout(() => authError('#regerr', err.message.includes('hubs_name_unique') ? 'A hub with that name is already registered.' : err), 50); }
       }
       S.declined = me.hub?.status === 'declined';
@@ -1151,16 +1157,31 @@ async function boot() {
   applyTheme(); route();
 }
 
+// Links in Hubkeeper's emails carry a one-time token (see the README's email templates), so they work in
+// any browser, not only the one that asked for them. Whoever was signed in here is replaced by the
+// account the link belongs to.
+async function emailLink() {
+  const q = new URLSearchParams(location.search), token_hash = q.get('token_hash'), type = q.get('type');
+  if (!token_hash || !type) return;
+  history.replaceState(null, '', location.pathname + (type === 'recovery' ? '#reset' : '#home'));
+  await db.sb.auth.signOut({ scope: 'local' }).catch(() => {});
+  const { error } = await db.sb.auth.verifyOtp({ token_hash, type });
+  if (error) { location.hash = 'login'; return setTimeout(() => toast('That link has expired or was already used. Sign in, or ask for a new link.'), 300); }
+  if (type === 'recovery') S.phase = 'recovery';
+  else setTimeout(() => toast('Email confirmed'), 300);
+}
+
 S = fresh();
 if (!db.configured) {
   $('#main').innerHTML = `<div class="auth"><div class="authcard"><h1>Almost there</h1><p>Hubkeeper isn’t connected to a database yet. Copy <code>.env.example</code> to <code>.env.local</code> and fill in your Supabase project’s URL and publishable key (see the README).</p></div></div>`;
 } else {
   route();
+  let linking = true; // while an email link is being opened, its sign-out and sign-in are handled there
   db.sb.auth.onAuthStateChange(event => {
     // Supabase asks that no other calls happen inside this callback, so act on the next tick
-    if (event === 'PASSWORD_RECOVERY') setTimeout(() => { S.phase = 'recovery'; boot(); });
-    else if (event === 'SIGNED_OUT' && S.phase !== 'out') setTimeout(() => { location.hash = 'welcome'; boot(); });
+    if (event === 'PASSWORD_RECOVERY' && !linking) setTimeout(() => { S.phase = 'recovery'; boot(); });
+    else if (event === 'SIGNED_OUT' && S.phase !== 'out' && !linking) setTimeout(() => { location.hash = 'welcome'; boot(); });
   });
-  boot();
+  emailLink().finally(() => { linking = false; boot(); });
 }
 }

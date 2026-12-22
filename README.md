@@ -104,9 +104,16 @@ npm run test:db
    - Authentication > URL configuration: Site URL `https://hubkeeper.org`, and add
      `https://hubkeeper.org` to the redirect URLs.
    - Authentication > Sign in / Providers: keep Email on with "Confirm email" on.
-   - Authentication > Emails: the built-in sender is limited to a few emails an hour. Before
-     many hubs register, add an SMTP sender (for example Brevo's free tier) so confirmation and
-     password emails arrive.
+   - Authentication > Emails > SMTP Settings: the built-in sender only reaches the Supabase
+     team's own addresses, so add a real sender. Hubkeeper uses Brevo's free tier: host
+     `smtp-relay.brevo.com`, port `587`, sender `Hubkeeper <no-reply@hubkeeper.org>`, with
+     hubkeeper.org authenticated in Brevo.
+   - Authentication > Emails > Templates: change the link in two templates so it works in any
+     browser, not only the one that asked for it. In **Confirm sign up**, replace
+     `{{ .ConfirmationURL }}` with
+     `{{ .SiteURL }}/?token_hash={{ .TokenHash }}&type=email`.
+     In **Reset password**, replace it with
+     `{{ .SiteURL }}/?token_hash={{ .TokenHash }}&type=recovery`.
 2. **Google sign-in**: in Google Cloud Console, create an OAuth client (Web application) with
    redirect URI `https://<your-project>.supabase.co/auth/v1/callback`. Paste its ID and secret into
    Supabase > Authentication > Providers > Google. Sign-in only asks for name and email, so
