@@ -982,6 +982,9 @@ async function googleDone({ credential }) {
 function authError(id, err) { const el = $(id); if (el) el.textContent = err.message || String(err); else toast(err.message || String(err)); }
 const here = () => location.origin + location.pathname;
 async function google() {
+  // With Google's own button set up, the redirect to Supabase's address isn't registered with Google
+  // (Google's verification only allows domains the hub owns), so ask for a reload instead
+  if (GOOGLE_ID) return toast('Google’s sign-in button didn’t load. Check your connection, turn off any blocker for this site, and reload the page.');
   const { error } = await db.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } });
   if (error) toast(error.message);
 }

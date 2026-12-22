@@ -122,10 +122,11 @@ npm run test:db
      In **Reset password**, replace it with
      `{{ .SiteURL }}/?token_hash={{ .TokenHash }}&type=recovery`.
 2. **Google sign-in**: in Google Cloud Console, create an OAuth client (Web application) with
-   redirect URI `https://<your-project>.supabase.co/auth/v1/callback`. Paste its ID and secret into
-   Supabase > Authentication > Providers > Google. Sign-in only asks for name and email, so
-   Google doesn't need to review the app for this step. (Calendar and Gmail access, in the
-   next update, does.)
+   authorized JavaScript origins `https://hubkeeper.org` and `https://www.hubkeeper.org`, and no
+   redirect URIs (the site uses Google's own button, and Google's verification only allows domains
+   you own, which rules out the Supabase address). Paste its ID and secret into
+   Supabase > Authentication > Providers > Google. Sign-in only asks for name and email, so it
+   needs no review; Calendar and Gmail access does (see `docs/google-verification.md`).
 3. **Cloudflare Pages**: create a project from this GitHub repository, with build command
    `npm run build` and output folder `dist`. Add the environment variables
    `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (Supabase > Project Settings > API Keys),
@@ -153,7 +154,7 @@ email as the hub (`gmail.send`). It can't read the hub's inbox.
      verified this app" screen (Advanced > Go to hubkeeper.org continues), and at most 100
      accounts can connect. Sign-in itself isn't affected. Submit for verification from the
      Verification Center: Google asks why each permission is needed and for a short video of
-     the app using it.
+     the app using it. Everything to submit is in `docs/google-verification.md`.
 2. **Supabase function**: Edge Functions > Deploy a new function > Via editor. Name it `google`,
    paste in `supabase/functions/google/index.ts`, and deploy. In the function's settings, turn
    **Verify JWT** off (the function checks sign-in itself, so the daily reminder call can reach it).
