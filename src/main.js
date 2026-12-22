@@ -469,6 +469,7 @@ VIEWS.project = id => {
 };
 
 VIEWS.calendar = () => {
+  syncReplies();
   const c = S.ui.cal || today().slice(0, 7); const [y, m] = c.split('-').map(Number);
   const first = new Date(y, m - 1, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, m, 0).getDate();
   const weeks = Math.ceil((lead + days) / 7), t = today();
@@ -479,7 +480,8 @@ VIEWS.calendar = () => {
     <button class="icon" data-act="calMove" data-d="1" aria-label="Next month">${svg('right')}</button>
     <button class="btn ghost" data-act="calMove" data-d="0">Today</button><span class="grow"></span>
     <button class="btn" data-act="eventForm">${svg('plus')}New event</button></div>
-  <p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper. Sending invites through your hub’s Google Calendar is coming in the next update.</p>
+  ${S.hub.google ? `<p class="sync"><span class="dot"></span>Events go into the Google Calendar of ${esc(S.hub.google)}, which emails the invites. Replies update here.</p>`
+    : `<p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper only. <a href="#account">Connect Google</a> to send invites with a Meet link and see guests’ replies.</p>`}
   <div class="grid7 dows">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div>${d}</div>`).join('')}</div>
   <div class="grid7 month">${cells.map(d => { const evs = sorted().filter(e => e.date === d); return `<div class="day${d.slice(0, 7) !== c ? ' other' : ''}${d === t ? ' today' : ''}" data-act="eventForm" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">
     <span class="dn">${parse(d).getDate()}</span>${evs.map(e => `<button class="chip" style="--c:${ETYPES[e.type] || ETYPES.Other}" data-act="viewEvent" data-id="${e.id}" title="${esc(e.title)}">${time12(e.start).replace(':00', '').replace(' ', '')} ${esc(e.title)}</button>`).join('')}</div>`; }).join('')}</div>
@@ -525,6 +527,7 @@ VIEWS.messages = () => {
 
 VIEWS.account = () => {
   const h = S.hub, t = h.theme;
+  if (GOOGLE_ID && !h.google) loadGsi().catch(() => {}); // ready before the button is clicked, so Google's window isn't blocked
   return `<div class="cols">
   <div class="stack-y">
     <form class="panel" data-form="hub"><h2>Hub details</h2><div class="fields">
@@ -547,11 +550,14 @@ VIEWS.account = () => {
       <hr><h3 style="margin-bottom:10px">Custom colours</h3>
       <div class="fields"><label>Sidebar<input type="color" id="c-side" value="${esc(t.side)}" data-live="side"></label><label>Accent<input type="color" id="c-accent" value="${esc(t.accent)}" data-live="accent"></label></div>
       <p class="note" style="margin-top:10px">Pick your city’s or country’s colours. Text colour adjusts automatically so it stays readable.</p></section>
-    <section class="panel"><h2>Google Calendar</h2>
-      <p class="note">Coming in the next update: connect your hub’s Google account so events go into its Google Calendar with a Meet link, Google sends the invites, and guests’ replies show here.</p>
-      <div class="bar" style="margin:14px 0 0"><button class="btn" disabled>Connect Google Calendar</button></div></section>
+    <section class="panel"><h2>Google Calendar and Gmail</h2>
+      ${h.google ? `<p>Connected to <b>${esc(h.google)}</b>.</p>
+      <p class="note">Events go into this account’s Google Calendar with a Meet link, Google emails the invites, and guests’ replies show in Hubkeeper. Notification emails are sent from this address, so members can reply straight to the hub.</p>
+      <div class="bar" style="margin:14px 0 0"><button class="btn ghost danger" data-act="gDisconnect">Disconnect</button></div>`
+      : `<p class="note">Connect your hub’s Google account${h.email.endsWith('@gmail.com') ? ` (${esc(h.email)})` : ''} so events go into its Google Calendar with a Meet link, Google emails the invites, guests’ replies show here, and notification emails go out from the hub’s Gmail. Tick both boxes on Google’s screen.</p>
+      <div class="bar" style="margin:14px 0 0"><button class="btn" data-act="gConnect"${GOOGLE_ID ? '' : ' disabled'}>Connect Google</button></div>`}</section>
     <section class="panel"><h2>Email notifications</h2>
-      <p class="note" style="margin-bottom:12px">Emails will be sent from your hub’s Gmail (${esc(h.email)}) once it’s connected, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
+      <p class="note" style="margin-bottom:12px">${h.google ? `Emails are sent from ${esc(h.google)}` : 'Emails are sent from your hub’s Gmail once Google is connected (above)'}, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
       ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${S.notif[k] ? ' checked' : ''}>${l}</label>`).join('')}
 </section>
     <section class="panel"><h2>Security and handover</h2>
@@ -613,12 +619,22 @@ function projectForm(id) {
       if (pr) Object.assign(pr, d);
       else { pr = { id: uid(), status: 'Planning', tasks: [], history: [{ date: today(), to: 'Planning' }], ...d }; S.projects.push(pr); location.hash = 'project-' + pr.id; }
       save(() => db.saveProject(pr, H()));
-      if (fd.has('notify') && added.length) sendEmails(added, `You’ve been added to ${d.name}`);
+      if (fd.has('notify') && added.length) sendEmails(added, `You’ve been added to ${d.name}`, projectEmail(pr));
     } });
 }
-// Email goes out through the hub's Gmail once that connection is built (next update). Until then, say so.
-function sendEmails(ids, subject) {
-  if (ids.map(mem).filter(Boolean).length) setTimeout(() => toast('Saved. Email sending isn’t switched on yet, so no email went out.'), 50);
+// Emails go out from the hub's own Gmail, through the server-side function
+function sendEmails(ids, subject, text) {
+  const people = ids.map(mem).filter(m => m?.email);
+  const none = ids.length - people.length;
+  if (!people.length) return none && setTimeout(() => toast('Saved. No email went out: add an email address to their member profile.'), 50);
+  if (!S.hub.google) return setTimeout(() => toast('Saved. Connect Google on the Account page to send emails.'), 50);
+  db.google('email', { to: people.map(m => m.id), subject, text })
+    .then(r => toast(`Saved and emailed ${r.sent === 1 ? people[0].name : r.sent + ' people'}${none ? ` (${none} without an email address)` : ''}`))
+    .catch(err => toast(`Saved, but the email wasn’t sent: ${err.message}`));
+}
+function projectEmail(p) {
+  const due = p.due ? `\nDue: ${fmt(p.due, { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+  return `Hi,\n\nYou’ve been added to the team for “${p.name}” at ${S.hub.name}.\n\nLead: ${name(p.lead) || 'not set'}${due}${p.desc ? `\n\nAbout the project:\n${p.desc}` : ''}\n\nQuestions? Just reply to this email.\n${S.hub.name}`;
 }
 function taskEmail(p, t) {
   const m = mem(t.owner), first = (m?.name || 'there').split(' ')[0];
@@ -630,7 +646,7 @@ function taskPreview() {
   const t = { title: f.title.value.trim(), details: f.details.value.trim(), owner: f.owner.value, due: f.due.value };
   const e = taskEmail(p, t), on = f.notify.checked;
   box.hidden = !on;
-  box.innerHTML = `<small class="mute">Email preview (sending comes in the next update) · from ${esc(S.hub.email)} to ${esc(mem(t.owner)?.email || '')}</small><b>${esc(e.subject)}</b><p>${esc(e.body)}</p>`;
+  box.innerHTML = `<small class="mute">Email preview · from ${esc(S.hub.google || 'your hub’s Gmail, once Google is connected')} to ${esc(mem(t.owner)?.email || '')}</small><b>${esc(e.subject)}</b><p>${esc(e.body)}</p>`;
   $('#tk-count').textContent = `${f.title.value.length}/120`;
 }
 function taskForm(pid, tid) {
@@ -647,7 +663,7 @@ function taskForm(pid, tid) {
       let task = p.tasks.find(x => x.id === tid);
       if (task) Object.assign(task, d); else { task = { id: uid(), done: false, ...d }; p.tasks.push(task); }
       save(() => db.saveTask(task, p.id, H()));
-      if (fd.has('notify')) sendEmails([d.owner], taskEmail(p, task).subject);
+      if (fd.has('notify')) { const m = taskEmail(p, task); sendEmails([d.owner], m.subject, m.body); }
     } });
   taskPreview();
 }
@@ -660,7 +676,8 @@ function eventForm(id, preset = {}) {
     <label>Date<input id="ef-date" name="date" type="date" value="${esc(e.date)}" required></label>
     <label>Starts<input id="ef-start" name="start" type="time" value="${esc(e.start)}" required></label>
     <label>Ends<input id="ef-end" name="end" type="time" value="${esc(e.end)}" required></label>
-    <label class="full">Video call link (optional)<input id="ef-meet" name="meet" value="${esc(e.meet)}" maxlength="300" placeholder="e.g. meet.google.com/abc-defg-hij"><small class="mute">Once Google Calendar is connected, a Meet link will be created for you.</small></label>
+    ${S.hub.google ? `<label class="check full"><input type="checkbox" id="ef-gmeet" name="gmeet"${!e.meet || isMeet(e.meet) ? ' checked' : ''}><span>Add a Google Meet video call<br><small class="mute">${isMeet(e.meet) ? 'Keeps the existing Meet link.' : 'Google creates the link and puts it in the invite.'}</small></span></label>` : ''}
+    <label class="full">${S.hub.google ? 'Or another video call link' : 'Video call link'} (optional)<input id="ef-meet" name="meet" value="${esc(isMeet(e.meet) && S.hub.google ? '' : e.meet)}" maxlength="300" placeholder="e.g. a Zoom link"></label>
     <label class="full">Location (optional)<input id="ef-loc" name="location" value="${esc(e.location)}" placeholder="Address or room, for in-person events"></label>
     <label class="full">Linked project<select id="ef-proj" name="project">${opts([['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project)}</select></label></div>
     <div><div class="pickhead"><b>Invite members</b><span class="grow"></span>
@@ -674,25 +691,52 @@ function eventForm(id, preset = {}) {
       <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? '' : ' No other hubs yet.'}</p></details>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
-    <p class="note">Invites aren’t emailed yet: that comes with the Google Calendar connection in the next update.</p>`,
+    <p class="note">${S.hub.google ? `Google Calendar (${esc(S.hub.google)}) emails the invites, and updates guests when you change or delete the event. Past events aren’t sent.` : 'Invites aren’t emailed: <a href="#account" data-close>connect Google</a> on the Account page to send them.'}</p>`,
     { ok: id ? 'Save changes' : 'Create event', cb: fd => {
-      const d = Object.fromEntries(fd); d.guests = fd.getAll('guests'); d.hubs = fd.getAll('hubs'); d.meet = d.meet.trim();
+      const d = Object.fromEntries(fd); d.guests = fd.getAll('guests'); d.hubs = fd.getAll('hubs'); d.meet = d.meet.trim(); d.gmeet = fd.has('gmeet');
+      if (d.gmeet) d.meet = isMeet(evt(id)?.meet) ? evt(id).meet : ''; // Google adds or keeps the Meet link
+      delete d.gmeet; const gmeet = fd.has('gmeet');
       if (d.end <= d.start) { toast('The end time must be after the start time.'); return false; }
       if (id) {
         const ev = evt(id); const resp = {}; d.guests.forEach(g => resp[g] = ev.resp[g] || 'none');
         const hresp = {}; d.hubs.forEach(h => hresp[h] = ev.hresp?.[h] || 'none');
         // Keep walk-ins' marks; newly invited guests start as absent
         Object.assign(ev, d, { resp, hresp }); if (ev.att) { const att = {}; d.guests.forEach(g => att[g] = ev.att[g] || 'absent'); Object.entries(ev.att).forEach(([g, v]) => { if (!d.guests.includes(g) && v === 'present') att[g] = v; }); ev.att = att; }
-        save(() => db.saveEvent(ev, H()), 'Event updated');
+        save(async () => { await db.saveEvent(ev, H()); toast(await calSync(ev, gmeet, 'Event updated')); });
       } else {
         const resp = {}; d.guests.forEach(g => resp[g] = 'none');
         const isPast = d.date < today(); const att = isPast ? Object.fromEntries(d.guests.map(g => [g, 'absent'])) : null;
         const ev = { id: uid(), ...d, resp, att, hresp: Object.fromEntries(d.hubs.map(h => [h, 'none'])) };
         S.events.push(ev);
         S.ui.cal = d.date.slice(0, 7);
-        save(() => db.saveEvent(ev, H()), isPast ? 'Past event added. Record attendance on the Attendance page.' : `Event created with ${d.guests.length} member${d.guests.length === 1 ? '' : 's'} invited`);
+        save(async () => { await db.saveEvent(ev, H()); toast(isPast ? 'Past event added. Record attendance on the Attendance page.' : await calSync(ev, gmeet, `Event created with ${d.guests.length} member${d.guests.length === 1 ? '' : 's'} invited`)); });
       }
     } });
+}
+const isMeet = u => /(^|\/\/)meet\.google\.com\//i.test(u || '');
+// After an event is saved: put it in the hub's Google Calendar (which emails the invites). Returns what to tell the person.
+async function calSync(ev, meet, said) {
+  if (!S.hub.google || ev.date < today()) return said;
+  try {
+    const r = await db.google('event', { eventId: ev.id, meet });
+    ev.gid = r.googleEventId; if (r.meet) ev.meet = r.meet; render();
+    return `${said}. ${r.invited ? 'Google Calendar sent the invites' : 'Added to Google Calendar'}${r.meet && meet ? ', with a Meet link' : ''}.`;
+  } catch (err) { return `${said} in Hubkeeper, but not in Google Calendar: ${err.message}`; }
+}
+// Copy guests' replies from Google Calendar, at most every 2 minutes
+let lastSync = 0;
+function syncReplies(force) {
+  if (!S.hub.google || !H() || (!force && Date.now() - lastSync < 120000)) return;
+  lastSync = Date.now();
+  db.google('replies').then(async r => {
+    if (!r.updated) return;
+    const { people, hubs } = await db.loadReplies(H());
+    for (const e of S.events) {
+      people.filter(p => p.event_id === e.id).forEach(p => { e.resp[p.member_id] = p.response; });
+      hubs.filter(h => h.event_id === e.id).forEach(h => { (e.hresp ??= {})[h.guest_hub_id] = h.response; });
+    }
+    if (!dlg.open) render();
+  }).catch(err => { console.warn('Reply sync:', err.message); if (/Reconnect/.test(err.message)) { S.hub.google = ''; toast(err.message); } });
 }
 function viewEvent(id) {
   const e = evt(id); if (!e) return;
@@ -710,7 +754,7 @@ function viewEvent(id) {
     ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
       <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1" aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
       <p class="note">To add a walk-in, click their · box on the Attendance page.</p></div>`
-    : `<div><b>Replies</b> <span class="mute">· will sync from Google Calendar once it’s connected</span>
+    : `<div><b>Replies</b> <span class="mute">· ${S.hub.google ? (e.gid ? 'from Google Calendar' : 'not in Google Calendar') : 'shown once Google is connected'}</span>
       <div class="tally" style="margin:8px 0">${groups.map(g => pill(`${t[g]} ${RESP[g][0].toLowerCase()}`, RESP[g][1])).join('')}</div>
       <ul class="guests">${e.guests.map(g => `<li>${av(g)}<span>${esc(name(g))}</span>${pill(RESP[e.resp[g] || 'none'][0], RESP[e.resp[g] || 'none'][1])}</li>`).join('')}</ul></div>`}
     ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
@@ -980,7 +1024,25 @@ const A = {
   eventForm: d => { if (S.auth) eventForm(null, { date: d.date, project: d.project }); },
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
-  delEvent: d => { dlg.close(); confirmBox('Delete event?', `“${esc(evt(d.id).title)}” will be removed from the Google Calendar and guests will be told it’s cancelled.`, 'Delete event', () => { save(() => db.deleteEvent(d.id)); S.events = S.events.filter(e => e.id !== d.id); toast('Event deleted'); }); },
+  delEvent: d => { const ev = evt(d.id), g = ev.gid && S.hub.google; dlg.close(); confirmBox('Delete event?', `“${esc(ev.title)}” will be deleted${g ? ', removed from Google Calendar, and guests will be told it’s cancelled' : ''}.`, 'Delete event', () => { save(async () => { if (g) await db.google('deleteEvent', { eventId: d.id }); await db.deleteEvent(d.id); }, 'Event deleted'); S.events = S.events.filter(e => e.id !== d.id); render(); }); },
+  gConnect: async () => {
+    try { await loadGsi(); } catch { return toast('Couldn’t load Google’s sign-in. Check your connection and try again.'); }
+    window.google.accounts.oauth2.initCodeClient({
+      client_id: GOOGLE_ID, ux_mode: 'popup', select_account: true,
+      scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send',
+      callback: async r => {
+        if (r.error) return toast(r.error === 'access_denied' ? 'Google wasn’t connected.' : `Google said: ${r.error_description || r.error}`);
+        try {
+          const { email } = await db.google('connect', { code: r.code, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+          S.hub.google = email; render(); toast(`Connected to ${email}`);
+        } catch (err) { toast(err.message); }
+      },
+      error_callback: e => { if (e?.type !== 'popup_closed') toast('Google’s window didn’t open. Allow pop-ups for this site and try again.'); }
+    }).requestCode();
+  },
+  gDisconnect: () => confirmBox('Disconnect Google?', `Hubkeeper will stop adding events to ${esc(S.hub.google)}’s calendar and stop sending emails from it. Events already in Google Calendar stay there.`, 'Disconnect', () => {
+    db.google('disconnect').then(() => { S.hub.google = ''; render(); toast('Google disconnected'); }).catch(err => toast(err.message));
+  }),
   checkAll: d => dform.querySelectorAll('input[name=guests]').forEach(c => { c.checked = d.v === 'all' || (d.v === 'active' && c.dataset.status === 'Active'); }),
   editHome: () => { S.ui.edit = !S.ui.edit; render(); },
   boxMove: d => { const o = S.hub.home, i = o.indexOf(d.k), j = i + +d.d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveHub({ home: o }); render(); document.querySelector(`[data-box="${d.k}"] [data-d="${d.d}"]:not([disabled])`)?.focus(); },
@@ -1146,6 +1208,7 @@ async function boot() {
       if (!H()) { S.hubDirectory = await db.sb.rpc('hub_directory').then(r => r.data || []); await refreshConvs(); }
       if (S.admin) Object.assign(S, await db.loadAdmin());
       if (!S.convs.some(c => c.id === S.ui.conv)) S.ui.conv = S.convs[0]?.id || '';
+      syncReplies(true);
       live ??= db.onNewMessage(() => refreshConvs().then(render).catch(console.error));
     }
   } catch (err) {

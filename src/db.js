@@ -33,7 +33,8 @@ export const registerHub = (name, city, country) => sb.rpc('register_hub', { p_n
 
 const hubOut = h => ({
   id: h.id, name: h.name, city: h.city, country: h.country, region: h.region, email: h.email,
-  website: h.website, about: h.about, logo: h.logo, theme: h.theme, home: h.home_layout, memberCols: h.member_cols, status: h.status
+  website: h.website, about: h.about, logo: h.logo, theme: h.theme, home: h.home_layout, memberCols: h.member_cols, status: h.status,
+  google: h.google_email || ''
 });
 export const saveHub = (id, patch) => {
   const map = { name: 'name', city: 'city', country: 'country', region: 'region', website: 'website', about: 'about', logo: 'logo', theme: 'theme', home: 'home_layout', memberCols: 'member_cols', notif: 'notify' };
@@ -79,7 +80,7 @@ export async function loadHub(hub) {
       const ps = people.filter(x => x.event_id === e.id), hs = evHubs.filter(x => x.event_id === e.id);
       return {
         id: e.id, title: e.title, type: e.type, date: e.date, start: hm(e.start_time), end: hm(e.end_time),
-        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes,
+        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes, gid: str(e.google_event_id),
         guests: ps.filter(x => x.invited).map(x => x.member_id),
         resp: Object.fromEntries(ps.filter(x => x.invited).map(x => [x.member_id, x.response])),
         att: e.attendance_taken ? Object.fromEntries(ps.filter(x => x.attendance).map(x => [x.member_id, x.attendance])) : null,
@@ -155,6 +156,24 @@ export async function saveEventPeople(e, hubId) {
   if (ids.length) must(await sb.from('event_people').upsert(ids.map(m => ({
     event_id: e.id, member_id: m, hub_id: hubId, invited: e.guests.includes(m), response: e.resp?.[m] || 'none', attendance: e.att?.[m] || null
   }))));
+}
+// Google Calendar and Gmail go through the server-side `google` function (supabase/functions/google)
+export async function google(action, args = {}) {
+  const { data, error } = await sb.functions.invoke('google', { body: { action, ...args } });
+  if (error) {
+    let msg = 'couldn’t reach Google';
+    try { msg = (await error.context.json()).error || msg; } catch { /* not a JSON reply */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+// Guests' replies only, after they've been copied from Google Calendar
+export async function loadReplies(hubId) {
+  const [people, hubs] = await Promise.all([
+    sb.from('event_people').select('event_id, member_id, response').eq('hub_id', hubId).eq('invited', true),
+    sb.from('event_hubs').select('event_id, guest_hub_id, response').eq('hub_id', hubId)
+  ].map(p => p.then(must)));
+  return { people, hubs };
 }
 export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
 

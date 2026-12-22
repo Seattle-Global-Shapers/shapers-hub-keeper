@@ -1,0 +1,296 @@
+// Hubkeeper's link to each hub's Google account: Google Calendar (events with Meet links, invites,
+// guests' replies) and Gmail (notification emails sent from the hub's own address).
+//
+// The browser never sees the hub's Google keys. It calls this function with the hub's sign-in token;
+// the function checks which approved hub is asking and works only on that hub's data and account.
+// Once a day the database also calls it (with a shared password) to send task reminders.
+//
+// Settings (Supabase > Edge Functions > Secrets): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, CRON_SECRET.
+// SUPABASE_URL and the server key are provided by Supabase. Deploy with "Verify JWT" off: the
+// function checks sign-in itself, so the daily reminder call can reach it.
+
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const env = (k: string) => Deno.env.get(k) ?? '';
+const OAUTH = env('GOOGLE_OAUTH_URL') || 'https://oauth2.googleapis.com'; // overridable for local tests
+const API = env('GOOGLE_API_URL') || 'https://www.googleapis.com';
+const SITE = env('SITE_URL') || 'https://hubkeeper.org';
+const CAL = `${API}/calendar/v3/calendars/primary/events`;
+const SCOPES = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.send'];
+
+function serverKey() {
+  const k = env('SUPABASE_SERVICE_ROLE_KEY');
+  if (k) return k;
+  try { return Object.values(JSON.parse(env('SUPABASE_SECRET_KEYS')) as Record<string, string>)[0] ?? ''; } catch { return ''; }
+}
+const db = createClient(env('SUPABASE_URL'), serverKey(), { auth: { persistSession: false } });
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS'
+};
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+class Problem extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) throw error; return data; };
+
+type Hub = { id: string; name: string; email: string; notify: Record<string, boolean> };
+type Link = { hub_id: string; google_email: string; refresh_token: string; timezone: string };
+
+/* ---------- Google sign-in keys ---------- */
+
+async function token(params: Record<string, string>) {
+  const r = await fetch(`${OAUTH}/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env('GOOGLE_CLIENT_ID'), client_secret: env('GOOGLE_CLIENT_SECRET'), ...params })
+  });
+  return { ok: r.ok, body: await r.json().catch(() => ({})) };
+}
+
+// A short-lived key for one hub. If the hub has withdrawn access in Google, forget the connection.
+async function accessToken(link: Link): Promise<string> {
+  const { ok, body } = await token({ grant_type: 'refresh_token', refresh_token: link.refresh_token });
+  if (ok) return body.access_token;
+  if (body.error === 'invalid_grant') {
+    await forget(link.hub_id);
+    throw new Problem('The Google connection has expired or was removed. Reconnect Google on the Account page.', 409);
+  }
+  throw new Problem('Google didn’t respond. Try again in a minute.', 502);
+}
+
+async function forget(hubId: string) {
+  must(await db.from('google_links').delete().eq('hub_id', hubId));
+  must(await db.from('hubs').update({ google_email: null }).eq('id', hubId));
+}
+
+async function google(key: string, url: string, init: RequestInit = {}) {
+  const r = await fetch(url, { ...init, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(init.headers || {}) } });
+  const body = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, body };
+}
+
+async function getLink(hubId: string): Promise<Link> {
+  const link = must(await db.from('google_links').select('*').eq('hub_id', hubId).maybeSingle()) as Link | null;
+  if (!link) throw new Problem('Connect your hub’s Google account on the Account page first.', 409);
+  return link;
+}
+
+/* ---------- Connecting ---------- */
+
+async function connect(hub: Hub, code: string, timezone: string) {
+  const { ok, body } = await token({ grant_type: 'authorization_code', code, redirect_uri: 'postmessage' });
+  if (!ok) throw new Problem('Google didn’t accept the connection. Please try again.');
+  const granted = String(body.scope || '').split(' ');
+  const missing = SCOPES.filter(s => !granted.includes(s));
+  if (missing.length) throw new Problem('Hubkeeper needs both the Calendar and Gmail boxes ticked on Google’s screen. Please connect again and tick both.');
+  if (!body.refresh_token) throw new Problem('Google didn’t give Hubkeeper lasting access. Please connect again.');
+  // The id_token comes straight from Google over a secure connection, so its contents can be read as is
+  const email = JSON.parse(atob(body.id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email;
+  const tz = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(timezone) ? timezone : 'UTC';
+  must(await db.from('google_links').upsert({ hub_id: hub.id, google_email: email, refresh_token: body.refresh_token, timezone: tz, connected_at: new Date().toISOString() }));
+  must(await db.from('hubs').update({ google_email: email }).eq('id', hub.id));
+  return { email };
+}
+
+async function disconnect(hub: Hub) {
+  const link = must(await db.from('google_links').select('refresh_token').eq('hub_id', hub.id).maybeSingle()) as { refresh_token: string } | null;
+  if (link) await fetch(`${OAUTH}/revoke?token=${encodeURIComponent(link.refresh_token)}`, { method: 'POST' }).catch(() => {});
+  await forget(hub.id);
+  return {};
+}
+
+/* ---------- Calendar ---------- */
+
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
+const FROM_GOOGLE: Record<string, string> = { accepted: 'yes', tentative: 'maybe', declined: 'no', needsAction: 'none' };
+
+// Put a Hubkeeper event into the hub's Google Calendar (or update it). Google emails the invites.
+async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
+  const link = await getLink(hub.id);
+  const e = must(await db.from('events').select('*').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as any;
+  if (!e) throw new Problem('That event wasn’t found.', 404);
+  const [people, hubs] = await Promise.all([
+    db.from('event_people').select('members(email)').eq('event_id', e.id).eq('invited', true).then(must),
+    db.from('event_hubs').select('hubs!event_hubs_guest_hub_id_fkey(email)').eq('event_id', e.id).then(must)
+  ]) as [any[], any[]];
+  const emails = new Set<string>([
+    ...people.map(p => p.members?.email), ...hubs.map(h => h.hubs?.email),
+    ...String(e.extra_guests).split(/[,;\s]+/)
+  ].map(x => String(x || '').trim().toLowerCase()).filter(x => EMAIL.test(x) && x !== link.google_email.toLowerCase()));
+
+  const key = await accessToken(link);
+  const existing = e.google_event_id ? await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}`) : null;
+  const live = existing?.ok && existing.body.status !== 'cancelled' ? existing.body : null;
+  // Keep guests' replies: reuse Google's own entries for people still invited
+  const before = new Map<string, any>((live?.attendees || []).map((a: any) => [String(a.email).toLowerCase(), a]));
+  const t = (x: string) => x.slice(0, 5) + ':00';
+  const body: any = {
+    summary: e.title,
+    description: [e.notes, e.meet_url && !/meet\.google\.com\//.test(e.meet_url) ? `Video call: ${e.meet_url}` : '', `Sent from ${hub.name} on Hubkeeper · ${SITE}`].filter(Boolean).join('\n\n'),
+    location: e.location || undefined,
+    start: { dateTime: `${e.date}T${t(e.start_time)}`, timeZone: link.timezone },
+    end: { dateTime: `${e.date}T${t(e.end_time)}`, timeZone: link.timezone },
+    attendees: [...emails].map(x => before.get(x) || { email: x }),
+    extendedProperties: { private: { hubkeeper: e.id } },
+    guestsCanSeeOtherGuests: true
+  };
+  const hasMeet = Boolean(live?.hangoutLink);
+  if (wantMeet && !hasMeet) body.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
+  if (!wantMeet && hasMeet) body.conferenceData = null; // Meet switched off for this event
+
+  const q = '?conferenceDataVersion=1&sendUpdates=all';
+  const r = live
+    ? await google(key, `${CAL}/${encodeURIComponent(live.id)}${q}`, { method: 'PATCH', body: JSON.stringify(body) })
+    : await google(key, `${CAL}${q}`, { method: 'POST', body: JSON.stringify(body) });
+  if (!r.ok) throw new Problem(`Google Calendar didn’t accept the event (${r.body?.error?.message || r.status}).`, 502);
+
+  const patch: any = { google_event_id: r.body.id };
+  if (wantMeet && r.body.hangoutLink) patch.meet_url = r.body.hangoutLink;
+  must(await db.from('events').update(patch).eq('id', e.id));
+  return { googleEventId: r.body.id, meet: patch.meet_url ?? e.meet_url, invited: emails.size };
+}
+
+// Remove from Google Calendar; Google tells the guests it's cancelled
+async function deleteEvent(hub: Hub, eventId: string) {
+  const e = must(await db.from('events').select('google_event_id').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as any;
+  if (!e?.google_event_id) return {};
+  const link = await getLink(hub.id), key = await accessToken(link);
+  const r = await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}?sendUpdates=all`, { method: 'DELETE' });
+  if (!r.ok && r.status !== 404 && r.status !== 410) throw new Problem('Google Calendar couldn’t remove the event. Try again.', 502);
+  return {};
+}
+
+// Copy guests' replies from Google Calendar into Hubkeeper, for events from yesterday onwards
+async function syncReplies(hub: Hub) {
+  const link = await getLink(hub.id), key = await accessToken(link);
+  const from = new Date(Date.now() - 86400000).toISOString();
+  const r = await google(key, `${CAL}?timeMin=${encodeURIComponent(from)}&singleEvents=true&maxResults=250`);
+  if (!r.ok) throw new Problem('Google Calendar didn’t respond. Try again in a minute.', 502);
+  const ours = (r.body.items || []).filter((g: any) => g.extendedProperties?.private?.hubkeeper);
+  if (!ours.length) return { updated: 0 };
+
+  const ids = ours.map((g: any) => g.extendedProperties.private.hubkeeper);
+  const [people, hubs] = await Promise.all([
+    db.from('event_people').select('event_id, member_id, response, members(email)').eq('hub_id', hub.id).in('event_id', ids).then(must),
+    db.from('event_hubs').select('event_id, guest_hub_id, response, hubs!event_hubs_guest_hub_id_fkey(email)').eq('hub_id', hub.id).in('event_id', ids).then(must)
+  ]) as [any[], any[]];
+  let updated = 0;
+  for (const g of ours) {
+    const id = g.extendedProperties.private.hubkeeper;
+    const said = new Map<string, string>((g.attendees || []).map((a: any) => [String(a.email).toLowerCase(), FROM_GOOGLE[a.responseStatus] || 'none']));
+    for (const p of people.filter(p => p.event_id === id)) {
+      const r = said.get(String(p.members?.email || '').toLowerCase());
+      if (r && r !== p.response) { must(await db.from('event_people').update({ response: r }).eq('event_id', id).eq('member_id', p.member_id)); updated++; }
+    }
+    for (const h of hubs.filter(h => h.event_id === id)) {
+      const r = said.get(String(h.hubs?.email || '').toLowerCase());
+      if (r && r !== h.response) { must(await db.from('event_hubs').update({ response: r }).eq('event_id', id).eq('guest_hub_id', h.guest_hub_id)); updated++; }
+    }
+  }
+  return { updated };
+}
+
+/* ---------- Gmail ---------- */
+
+const b64 = (s: string) => { const bytes = new TextEncoder().encode(s); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); return btoa(bin); };
+const b64url = (s: string) => b64(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const header = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`;
+const clean = (s: string) => String(s).replace(/[\r\n]+/g, ' ').trim();
+
+async function gmail(key: string, link: Link, hubName: string, to: string, subject: string, text: string) {
+  const raw = [
+    `From: ${header(clean(hubName))} <${link.google_email}>`,
+    `To: ${clean(to)}`,
+    `Subject: ${header(clean(subject))}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    b64(text).replace(/.{76}/g, '$&\r\n')
+  ].join('\r\n');
+  const r = await google(key, `${API}/gmail/v1/users/me/messages/send`, { method: 'POST', body: JSON.stringify({ raw: b64url(raw) }) });
+  if (!r.ok) throw new Problem(`Gmail didn’t send the email (${r.body?.error?.message || r.status}).`, 502);
+}
+
+// Emails go only to the hub's own members, so the connection can't be used to email anyone else
+async function sendEmail(hub: Hub, memberIds: string[], subject: string, text: string) {
+  if (!Array.isArray(memberIds) || !memberIds.length) return { sent: 0, skipped: 0 };
+  if (memberIds.length > 100 || !subject || subject.length > 200 || !text || text.length > 10000) throw new Problem('That email is too long or has too many recipients.');
+  const members = must(await db.from('members').select('id, name, email').eq('hub_id', hub.id).in('id', memberIds)) as any[];
+  const to = members.filter(m => EMAIL.test(String(m.email).trim()));
+  if (!to.length) return { sent: 0, skipped: memberIds.length };
+  const link = await getLink(hub.id), key = await accessToken(link);
+  for (const m of to) await gmail(key, link, hub.name, m.email.trim(), subject, text);
+  return { sent: to.length, skipped: memberIds.length - to.length };
+}
+
+// Daily: a reminder to each person whose unfinished task is due in 2 days
+async function reminders() {
+  const due = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const tasks = must(await db.from('tasks')
+    .select('id, title, details, due, reminder_sent_for, hub_id, owner:members!tasks_owner_id_hub_id_fkey(name, email), project:projects!tasks_project_id_hub_id_fkey(name)')
+    .eq('due', due).eq('done', false)) as any[];
+  const hubIds = [...new Set(tasks.map(t => t.hub_id))];
+  const hubRows = hubIds.length ? must(await db.from('hubs').select('id, name, notify, status').in('id', hubIds)) as any[] : [];
+  tasks.forEach(t => t.hub = hubRows.find(h => h.id === t.hub_id));
+  let sent = 0, failed = 0;
+  const keys = new Map<string, { link: Link; key: string } | null>();
+  for (const t of tasks) {
+    if (!t.hub || t.reminder_sent_for === t.due || t.hub.status !== 'approved' || t.hub.notify?.reminder === false) continue;
+    const email = String(t.owner?.email || '').trim();
+    if (!EMAIL.test(email)) continue;
+    if (!keys.has(t.hub_id)) {
+      const link = must(await db.from('google_links').select('*').eq('hub_id', t.hub_id).maybeSingle()) as Link | null;
+      keys.set(t.hub_id, link ? await accessToken(link).then(key => ({ link, key })).catch(() => null) : null);
+    }
+    const k = keys.get(t.hub_id);
+    if (!k) continue;
+    const first = String(t.owner.name || 'there').split(' ')[0];
+    const when = new Date(t.due + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    const text = `Hi ${first},\n\nA reminder that your task on the project “${t.project?.name}” is due on ${when}:\n\n${t.title}${t.details ? `\n\nDetails:\n${t.details}` : ''}\n\nIf it’s done, or you need more time or help, just reply to this email.\n${t.hub.name}`;
+    try {
+      await gmail(k.key, k.link, t.hub.name, email, `Reminder: ${t.title} is due ${when.split(' ')[0]}`, text);
+      must(await db.from('tasks').update({ reminder_sent_for: t.due }).eq('id', t.id));
+      sent++;
+    } catch (err) { console.error('reminder', t.id, err); failed++; }
+  }
+  return { sent, failed };
+}
+
+/* ---------- Who is asking ---------- */
+
+async function callerHub(req: Request): Promise<Hub> {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
+  if (error || !data?.user) throw new Problem('Please sign in again.', 401);
+  const hub = must(await db.from('hubs').select('id, name, email, notify').eq('user_id', data.user.id).eq('status', 'approved').maybeSingle()) as Hub | null;
+  if (!hub) throw new Problem('Only approved hubs can connect Google.', 403);
+  return hub;
+}
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
+  try {
+    const body = await req.json().catch(() => ({}));
+    const cron = req.headers.get('x-hubkeeper-cron');
+    if (body.action === 'reminders') {
+      if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
+      return reply(await reminders());
+    }
+    const hub = await callerHub(req);
+    switch (body.action) {
+      case 'connect': return reply(await connect(hub, String(body.code || ''), String(body.timezone || '')));
+      case 'disconnect': return reply(await disconnect(hub));
+      case 'event': return reply(await saveEvent(hub, String(body.eventId), Boolean(body.meet)));
+      case 'deleteEvent': return reply(await deleteEvent(hub, String(body.eventId)));
+      case 'replies': return reply(await syncReplies(hub));
+      case 'email': return reply(await sendEmail(hub, body.to, String(body.subject || ''), String(body.text || '')));
+      default: throw new Problem('Unknown request.');
+    }
+  } catch (err) {
+    if (err instanceof Problem) return reply({ error: err.message }, err.status);
+    console.error(err);
+    return reply({ error: 'Something went wrong talking to Google. Try again in a minute.' }, 500);
+  }
+});

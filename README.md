@@ -13,11 +13,15 @@ Each hub's leadership team signs in with the hub's shared account and can:
   Excused absences never count. Walk-ins can be marked present.
 - **Projects**: a board by status, with tasks (title, details, assignee, due date),
   status history and linked meetings.
-- **Calendar**: month view and upcoming list, with other hubs invited to events.
+- **Calendar**: month view and upcoming list, with other hubs invited to events. With the hub's
+  Google account connected, events go into its Google Calendar with a Meet link, Google emails
+  the invites and updates, and guests' replies show in Hubkeeper.
 - **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos).
 - **Messages**: private conversations between hubs, plus an "All hubs" announcements channel
   that only global admins can post in. New messages arrive live.
-- **Account**: hub details, logo, colour themes, email notification defaults, and
+- **Account**: hub details, logo, colour themes, the Google connection, email notification
+  defaults (sent from the hub's Gmail: added to a project, assigned a task, and a reminder 2 days
+  before a task is due), and
   "Sign out of all devices" for leadership handover.
 - **Import**: members and projects from Excel (.xlsx) or CSV files, with column matching,
   a preview and a list of what changed.
@@ -31,12 +35,12 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Hub registration and global-admin approval | Working |
 | Members, attendance, projects, tasks, events, folders, messages, settings, import | Working, saved in the database |
 | Daily move to Alumni at 30 | Working (database job at 03:15 UTC, and at each sign-in) |
-| Google Calendar invites, Meet links and guests' replies | Next: needs the hub's Google account connected |
-| Notification emails from the hub's Gmail | Next: same Google connection |
+| Google Calendar invites, Meet links and guests' replies | Working once a hub connects Google (Account page) |
+| Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
 | File uploads (Cloudflare R2) | Next |
 
-Until those land, the app says so where it matters (for example, "Email sending isn't switched on
-yet"), and events can carry a video call link typed in by hand.
+Until Google verifies the app, only accounts listed as test users in Google Cloud can connect
+(see "Google Calendar and Gmail" below).
 
 ## How it's built
 
@@ -44,6 +48,8 @@ All on free tiers:
 
 - **Website**: plain JavaScript and CSS, built with Vite, hosted on **Cloudflare Pages**.
 - **Sign-in, database and live messages**: **Supabase** (Postgres).
+- **Google Calendar and Gmail**: a Supabase Edge Function (`supabase/functions/google`) holds each
+  hub's Google connection and does all the talking to Google, so the browser never sees the keys.
 - **Security**: one sign-in account per hub. Every table has a `hub_id`, and Postgres row-level
   security means an account can only ever read or change its own hub's rows, even if someone
   bypasses the website. Hubs can't use anything until a global admin approves them. Global
@@ -58,6 +64,7 @@ All on free tiers:
 | `src/app.css` | All styling, including the colour themes |
 | `src/countries.js` | The country list used in dropdowns |
 | `supabase/migrations/` | The database: tables, security rules and functions |
+| `supabase/functions/google/` | Google Calendar and Gmail, on each hub's behalf |
 | `tests/rls.test.js` | Checks the database security rules |
 
 The clickable prototype with sample data is still on the `first-draft` branch.
@@ -127,12 +134,44 @@ npm run test:db
    names hubkeeper.org rather than the Supabase address. Without it, sign-in still works through
    a redirect. Under Custom domains, add `hubkeeper.org`. It's already on
    Cloudflare, so the DNS record is set up for you.
-4. **First global admin**: register the first hub on the live site, then in the Supabase SQL
+4. **Google Calendar and Gmail** (see the section below).
+5. **First global admin**: register the first hub on the live site, then in the Supabase SQL
    editor run `insert into admins select id from auth.users where email = '<that hub email>';`
    and approve it from the Global admin page.
+
+## Google Calendar and Gmail
+
+Each hub connects its own Google account on the Account page. Hubkeeper asks Google for two
+permissions only: manage events it creates in the hub's calendar (`calendar.events`) and send
+email as the hub (`gmail.send`). It can't read the hub's inbox.
+
+1. **Google Cloud** (the project used for sign-in):
+   - APIs & Services > Library: enable **Google Calendar API** and **Gmail API**.
+   - Google Auth Platform > Data Access > Add or remove scopes: add
+     `.../auth/calendar.events` and `.../auth/gmail.send`, and save.
+   - Google Auth Platform > Audience: add each hub's Google account as a **test user** until
+     Google has verified the app. Then submit for verification (Data Access page): Google asks
+     why each permission is needed and for a short video of the app using it.
+2. **Supabase function**: Edge Functions > Deploy a new function > Via editor. Name it `google`,
+   paste in `supabase/functions/google/index.ts`, and deploy. In the function's settings, turn
+   **Verify JWT** off (the function checks sign-in itself, so the daily reminder call can reach it).
+3. **Function secrets** (Edge Functions > Secrets): `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+   (the same web client as sign-in), and `CRON_SECRET` (any long random password).
+4. **Database**: run `supabase/migrations/20261223000000_google_connection.sql` in the SQL editor,
+   then, for the daily reminders, store the function's address and the same `CRON_SECRET`:
+   ```sql
+   select vault.create_secret('https://<project>.supabase.co/functions/v1/google', 'hubkeeper_function_url');
+   select vault.create_secret('<the CRON_SECRET value>', 'hubkeeper_cron_secret');
+   ```
+   Reminders go out at 15:00 UTC (7am in Seattle) for tasks due two days later.
+
+To test locally without a real Google account, the function's Google addresses can be pointed at
+a stand-in with `GOOGLE_OAUTH_URL` and `GOOGLE_API_URL`.
 
 ## Leadership handover
 
 Each hub signs in with its own shared account, so a new team takes over by receiving the hub
 email login. Change the password, then use Account > "Sign out of all devices" so last year's
 team is signed out everywhere.
+Changing a Google account's password cuts Hubkeeper's access to its Gmail, so afterwards press
+"Connect Google" on the Account page again.
