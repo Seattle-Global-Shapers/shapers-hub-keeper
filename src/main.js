@@ -713,6 +713,7 @@ function eventForm(id, preset = {}) {
       }
     } });
 }
+const guestEmails = e => [...new Set(String(e.extra || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))];
 const isMeet = u => /(^|\/\/)meet\.google\.com\//i.test(u || '');
 // After an event is saved: put it in the hub's Google Calendar (which emails the invites). Returns what to tell the person.
 async function calSync(ev, meet, said) {
@@ -730,8 +731,9 @@ function syncReplies(force) {
   lastSync = Date.now();
   db.google('replies').then(async r => {
     if (!r.updated) return;
-    const { people, hubs } = await db.loadReplies(H());
+    const { people, hubs, events } = await db.loadReplies(H());
     for (const e of S.events) {
+      e.xresp = events.find(x => x.id === e.id)?.extra_responses || {};
       people.filter(p => p.event_id === e.id).forEach(p => { e.resp[p.member_id] = p.response; });
       hubs.filter(h => h.event_id === e.id).forEach(h => { (e.hresp ??= {})[h.guest_hub_id] = h.response; });
     }
@@ -749,7 +751,7 @@ function viewEvent(id) {
     ${e.meet ? `<dt>Video call</dt><dd><a href="${esc(meetHref(e.meet))}" target="_blank" rel="noopener noreferrer">${esc(e.meet)}</a></dd>` : ''}
     ${e.location ? `<dt>Where</dt><dd>${esc(e.location)}</dd>` : ''}
     ${p ? `<dt>Project</dt><dd><a href="#project-${p.id}" data-close>${esc(p.name)}</a></dd>` : ''}
-    ${e.extra ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
+    ${e.extra && isPast ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
     ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}</dl>
     ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
       <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1" aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
@@ -757,6 +759,7 @@ function viewEvent(id) {
     : `<div><b>Replies</b> <span class="mute">· ${S.hub.google ? (e.gid ? 'from Google Calendar' : 'not in Google Calendar') : 'shown once Google is connected'}</span>
       <div class="tally" style="margin:8px 0">${groups.map(g => pill(`${t[g]} ${RESP[g][0].toLowerCase()}`, RESP[g][1])).join('')}</div>
       <ul class="guests">${e.guests.map(g => `<li>${av(g)}<span>${esc(name(g))}</span>${pill(RESP[e.resp[g] || 'none'][0], RESP[e.resp[g] || 'none'][1])}</li>`).join('')}</ul></div>`}
+    ${!isPast && guestEmails(e).length ? `<div><b>Other guests</b><ul class="guests">${guestEmails(e).map(x => { const r = RESP[e.xresp?.[x] || 'none']; return `<li><span class="av">${esc(x[0].toUpperCase())}</span><span>${esc(x)}</span>${pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}
     ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
     { ok: '', left: `<button type="button" class="btn ghost" data-act="editEvent" data-id="${id}">Edit</button><button type="button" class="btn ghost danger" data-act="delEvent" data-id="${id}">${svg('trash')}Delete</button>` });
 }

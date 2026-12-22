@@ -80,7 +80,7 @@ export async function loadHub(hub) {
       const ps = people.filter(x => x.event_id === e.id), hs = evHubs.filter(x => x.event_id === e.id);
       return {
         id: e.id, title: e.title, type: e.type, date: e.date, start: hm(e.start_time), end: hm(e.end_time),
-        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes, gid: str(e.google_event_id),
+        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes, gid: str(e.google_event_id), xresp: e.extra_responses || {},
         guests: ps.filter(x => x.invited).map(x => x.member_id),
         resp: Object.fromEntries(ps.filter(x => x.invited).map(x => [x.member_id, x.response])),
         att: e.attendance_taken ? Object.fromEntries(ps.filter(x => x.attendance).map(x => [x.member_id, x.attendance])) : null,
@@ -171,9 +171,10 @@ export async function google(action, args = {}) {
 export async function loadReplies(hubId) {
   const [people, hubs] = await Promise.all([
     sb.from('event_people').select('event_id, member_id, response').eq('hub_id', hubId).eq('invited', true),
-    sb.from('event_hubs').select('event_id, guest_hub_id, response').eq('hub_id', hubId)
+    sb.from('event_hubs').select('event_id, guest_hub_id, response').eq('hub_id', hubId),
+    sb.from('events').select('id, extra_responses').eq('hub_id', hubId)
   ].map(p => p.then(must)));
-  return { people, hubs };
+  return { people, hubs, events };
 }
 export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
 

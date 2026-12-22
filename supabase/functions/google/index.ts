@@ -165,14 +165,14 @@ async function deleteEvent(hub: Hub, eventId: string) {
 // (such as long-running repeating ones) don't matter.
 async function syncReplies(hub: Hub) {
   const since = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const events = must(await db.from('events').select('id, google_event_id').eq('hub_id', hub.id)
+  const events = must(await db.from('events').select('id, google_event_id, extra_guests, extra_responses').eq('hub_id', hub.id)
     .not('google_event_id', 'is', null).gte('date', since).order('date').limit(100)) as any[];
   if (!events.length) return { updated: 0 };
   const link = await getLink(hub.id), key = await accessToken(link);
   const ours: any[] = [];
   for (const e of events) {
     const r = await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}`);
-    if (r.ok) ours.push({ ...r.body, extendedProperties: { private: { hubkeeper: e.id } } });
+    if (r.ok) ours.push({ ...r.body, extendedProperties: { private: { hubkeeper: e.id } }, _row: e });
     else if (r.status !== 404 && r.status !== 410) throw new Problem('Google Calendar didn’t respond. Try again in a minute.', 502);
   }
   if (!ours.length) return { updated: 0 };
@@ -194,6 +194,10 @@ async function syncReplies(hub: Hub) {
       const r = said.get(String(h.hubs?.email || '').toLowerCase());
       if (r && r !== h.response) { must(await db.from('event_hubs').update({ response: r }).eq('event_id', id).eq('guest_hub_id', h.guest_hub_id)); updated++; }
     }
+    // Other guests, by email
+    const row = g._row, old = row.extra_responses || {}, next: Record<string, string> = {};
+    for (const x of String(row.extra_guests).split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => EMAIL.test(x))) next[x] = said.get(x) || old[x] || 'none';
+    if (JSON.stringify(next) !== JSON.stringify(old)) { must(await db.from('events').update({ extra_responses: next }).eq('id', id)); updated++; }
   }
   return { updated };
 }
