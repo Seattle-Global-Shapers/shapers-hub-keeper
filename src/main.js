@@ -1033,7 +1033,7 @@ const A = {
     try { await loadGsi(); } catch { return toast('Couldn’t load Google’s sign-in. Check your connection and try again.'); }
     window.google.accounts.oauth2.initCodeClient({
       client_id: GOOGLE_ID, ux_mode: 'popup', select_account: true,
-      scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send',
+      scope: 'openid email https://www.googleapis.com/auth/calendar.events.owned https://www.googleapis.com/auth/gmail.send',
       callback: async r => {
         if (r.error) return toast(r.error === 'access_denied' ? 'Google wasn’t connected.' : `Google said: ${r.error_description || r.error}`);
         try {

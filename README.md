@@ -142,13 +142,13 @@ npm run test:db
 ## Google Calendar and Gmail
 
 Each hub connects its own Google account on the Account page. Hubkeeper asks Google for two
-permissions only: manage events it creates in the hub's calendar (`calendar.events`) and send
+permissions only: manage events on calendars the hub owns (`calendar.events.owned`) and send
 email as the hub (`gmail.send`). It can't read the hub's inbox.
 
 1. **Google Cloud** (the project used for sign-in):
    - APIs & Services > Library: enable **Google Calendar API** and **Gmail API**.
    - Google Auth Platform > Data Access > Add or remove scopes: add
-     `.../auth/calendar.events` and `.../auth/gmail.send`, and save.
+     `.../auth/calendar.events.owned` and `.../auth/gmail.send`, and save.
    - Until Google has verified these two permissions, connecting shows a "Google hasn't
      verified this app" screen (Advanced > Go to hubkeeper.org continues), and at most 100
      accounts can connect. Sign-in itself isn't affected. Submit for verification from the

@@ -16,7 +16,10 @@ const OAUTH = env('GOOGLE_OAUTH_URL') || 'https://oauth2.googleapis.com'; // ove
 const API = env('GOOGLE_API_URL') || 'https://www.googleapis.com';
 const SITE = env('SITE_URL') || 'https://hubkeeper.org';
 const CAL = `${API}/calendar/v3/calendars/primary/events`;
-const SCOPES = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.send'];
+// Events on calendars the hub owns, and sending email. (Hubs that connected before the narrower
+// calendar permission existed in Hubkeeper granted calendar.events, which also works.)
+const CALENDAR = ['https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.events'];
+const GMAIL = 'https://www.googleapis.com/auth/gmail.send';
 
 function serverKey() {
   const k = env('SUPABASE_SERVICE_ROLE_KEY');
@@ -81,8 +84,7 @@ async function connect(hub: Hub, code: string, timezone: string) {
   const { ok, body } = await token({ grant_type: 'authorization_code', code, redirect_uri: 'postmessage' });
   if (!ok) throw new Problem('Google didn’t accept the connection. Please try again.');
   const granted = String(body.scope || '').split(' ');
-  const missing = SCOPES.filter(s => !granted.includes(s));
-  if (missing.length) throw new Problem('Hubkeeper needs both the Calendar and Gmail boxes ticked on Google’s screen. Please connect again and tick both.');
+  if (!CALENDAR.some(s => granted.includes(s)) || !granted.includes(GMAIL)) throw new Problem('Hubkeeper needs both the Calendar and Gmail boxes ticked on Google’s screen. Please connect again and tick both.');
   if (!body.refresh_token) throw new Problem('Google didn’t give Hubkeeper lasting access. Please connect again.');
   // The id_token comes straight from Google over a secure connection, so its contents can be read as is
   const email = JSON.parse(atob(body.id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email;
