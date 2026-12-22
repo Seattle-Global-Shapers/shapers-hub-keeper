@@ -39,13 +39,34 @@ their agreement to do so.</p>
 
 <h2>Signing in with Google</h2>
 <p>If a hub signs in with Google, Hubkeeper receives only the account’s name, email address and
-profile picture from Google, and uses them only to sign the hub in. Hubkeeper does not read the
-hub’s Gmail, Google Calendar or Google Drive.</p>
-<p>If Hubkeeper later offers to send calendar invites or emails through the hub’s Google account,
-it will ask the hub for that permission separately, use it only to do what the hub asks, and update
-this page first. Hubkeeper’s use of information received from Google APIs adheres to the
+profile picture from Google, and uses them only to sign the hub in.</p>
+
+<h2>Google Calendar and Gmail</h2>
+<p>A hub can choose to connect its Google account on Hubkeeper’s Account page. Google then asks the
+hub to allow two things, and Hubkeeper uses them only as described here:</p>
+<ul>
+  <li><b>View and edit Google Calendar events</b>. When the hub creates, changes or deletes an event in Hubkeeper, Hubkeeper makes the
+    same change in the hub’s Google Calendar, with a Google Meet link if the hub asks for one,
+    and Google emails the invitations. Hubkeeper reads back only the events it created, to show
+    which guests have replied yes, maybe or no. It doesn’t read, change or delete any other event.</li>
+  <li><b>Sending email</b>. Hubkeeper sends the notifications the hub has switched on (someone added
+    to a project, assigned a task, or reminded two days before a task is due) from the hub’s
+    Gmail address, only to the hub’s own members. Hubkeeper cannot read, search or delete
+    anything in the hub’s Gmail.</li>
+</ul>
+<p>To do this, Hubkeeper keeps a connection key from Google for each connected hub. It is stored in
+Hubkeeper’s database where no hub account, global admin or website visitor can read it, and is used
+only by Hubkeeper’s server to make the requests above. Hubkeeper doesn’t keep copies of the hub’s
+calendar or email beyond the replies to its own events.</p>
+<p>A hub can disconnect at any time with “Disconnect” on the Account page, which also cancels the key
+with Google, or from its Google Account’s security settings
+(<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>).</p>
+<p>Hubkeeper’s use and transfer of information received from Google APIs adheres to the
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
-including the Limited Use requirements.</p>
+including the Limited Use requirements. Information from Google is used only to provide the features
+above, is never sold, never used for advertising, and never shared with anyone else except as needed
+to run these features, for security, or where the law requires it. No person reads it unless the hub
+asks us to for support, or for security or legal reasons. It is not used to train AI models.</p>
 
 <h2>Who can see it</h2>
 <ul>
@@ -61,7 +82,9 @@ services below that run Hubkeeper, or where the law requires it.</p>
 
 <h2>Where it’s stored</h2>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
-is served by Cloudflare. Information is sent over encrypted connections.</p>
+is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
+by Brevo, which receives only the hub’s email address and the message. Information is sent over
+encrypted connections.</p>
 
 <h2>Keeping and deleting information</h2>
 <p>A hub can change or remove its members, projects, events and other records at any time. To close a
