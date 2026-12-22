@@ -39,8 +39,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
 | File uploads (Cloudflare R2) | Next |
 
-Until Google verifies the app, only accounts listed as test users in Google Cloud can connect
-(see "Google Calendar and Gmail" below).
+Until Google verifies the Calendar and Gmail permissions, connecting shows an "unverified app"
+warning that can be clicked through (see "Google Calendar and Gmail" below).
 
 ## How it's built
 
@@ -149,9 +149,11 @@ email as the hub (`gmail.send`). It can't read the hub's inbox.
    - APIs & Services > Library: enable **Google Calendar API** and **Gmail API**.
    - Google Auth Platform > Data Access > Add or remove scopes: add
      `.../auth/calendar.events` and `.../auth/gmail.send`, and save.
-   - Google Auth Platform > Audience: add each hub's Google account as a **test user** until
-     Google has verified the app. Then submit for verification (Data Access page): Google asks
-     why each permission is needed and for a short video of the app using it.
+   - Until Google has verified these two permissions, connecting shows a "Google hasn't
+     verified this app" screen (Advanced > Go to hubkeeper.org continues), and at most 100
+     accounts can connect. Sign-in itself isn't affected. Submit for verification from the
+     Verification Center: Google asks why each permission is needed and for a short video of
+     the app using it.
 2. **Supabase function**: Edge Functions > Deploy a new function > Via editor. Name it `google`,
    paste in `supabase/functions/google/index.ts`, and deploy. In the function's settings, turn
    **Verify JWT** off (the function checks sign-in itself, so the daily reminder call can reach it).
