@@ -160,13 +160,21 @@ async function deleteEvent(hub: Hub, eventId: string) {
   return {};
 }
 
-// Copy guests' replies from Google Calendar into Hubkeeper, for events from yesterday onwards
+// Copy guests' replies from Google Calendar into Hubkeeper, for events from yesterday onwards.
+// Each event is fetched by the id saved when it was created, so other events in the calendar
+// (such as long-running repeating ones) don't matter.
 async function syncReplies(hub: Hub) {
+  const since = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const events = must(await db.from('events').select('id, google_event_id').eq('hub_id', hub.id)
+    .not('google_event_id', 'is', null).gte('date', since).order('date').limit(100)) as any[];
+  if (!events.length) return { updated: 0 };
   const link = await getLink(hub.id), key = await accessToken(link);
-  const from = new Date(Date.now() - 86400000).toISOString();
-  const r = await google(key, `${CAL}?timeMin=${encodeURIComponent(from)}&singleEvents=true&maxResults=250`);
-  if (!r.ok) throw new Problem('Google Calendar didn’t respond. Try again in a minute.', 502);
-  const ours = (r.body.items || []).filter((g: any) => g.extendedProperties?.private?.hubkeeper);
+  const ours: any[] = [];
+  for (const e of events) {
+    const r = await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}`);
+    if (r.ok) ours.push({ ...r.body, extendedProperties: { private: { hubkeeper: e.id } } });
+    else if (r.status !== 404 && r.status !== 410) throw new Problem('Google Calendar didn’t respond. Try again in a minute.', 502);
+  }
   if (!ours.length) return { updated: 0 };
 
   const ids = ours.map((g: any) => g.extendedProperties.private.hubkeeper);
