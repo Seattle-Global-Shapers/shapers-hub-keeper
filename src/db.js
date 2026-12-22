@@ -169,7 +169,7 @@ export async function google(action, args = {}) {
 }
 // Guests' replies only, after they've been copied from Google Calendar
 export async function loadReplies(hubId) {
-  const [people, hubs] = await Promise.all([
+  const [people, hubs, events] = await Promise.all([
     sb.from('event_people').select('event_id, member_id, response').eq('hub_id', hubId).eq('invited', true),
     sb.from('event_hubs').select('event_id, guest_hub_id, response').eq('hub_id', hubId),
     sb.from('events').select('id, extra_responses').eq('hub_id', hubId)

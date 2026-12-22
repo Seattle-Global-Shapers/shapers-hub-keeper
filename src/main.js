@@ -133,7 +133,8 @@ function eventRate(e) {
 const where = e => [e.location, e.meet ? 'Google Meet' : ''].filter(Boolean).join(' · ') || 'No location';
 const meetHref = u => /^https?:\/\//i.test(u) ? u : 'https://' + u;
 const hubName = id => S.hubDirectory.find(h => h.id === id)?.name || 'A hub that left';
-const tally = e => { const t = { yes: 0, maybe: 0, no: 0, none: 0 }; Object.values(e.resp || {}).forEach(r => t[r]++); return t; };
+// Replies from invited members and other guests (invited hubs are listed separately)
+const tally = e => { const t = { yes: 0, maybe: 0, no: 0, none: 0 }; [...Object.values(e.resp || {}), ...guestEmails(e).map(x => e.xresp?.[x] || 'none')].forEach(r => t[r]++); return t; };
 const logo = (px = 36) => S.hub.logo
   ? `<img class="logo" src="${esc(S.hub.logo)}" alt="${esc(S.hub.name)} logo" style="width:${px}px;height:${px}px">`
   : `<span class="logo" style="width:${px}px;height:${px}px;font-size:${px * .38}px" aria-hidden="true">${esc(ini(S.hub.name))}</span>`;
