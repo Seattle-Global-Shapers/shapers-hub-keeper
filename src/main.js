@@ -112,6 +112,39 @@ const BROWSER_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions()
 const myTz = () => S.hub.timezone || BROWSER_TZ;
 const ZONES = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
 const tzPlace = tz => tz.split('/').pop().replace(/_/g, ' ');
+// One choice per distinct time zone, named after major cities (the full list has over 400)
+const TZ_CHOICES = [
+  ['Pacific/Apia', 'Apia'], ['Pacific/Honolulu', 'Honolulu'], ['America/Anchorage', 'Anchorage'],
+  ['America/Los_Angeles', 'Los Angeles, Seattle, San Francisco'], ['America/Vancouver', 'Vancouver'], ['America/Phoenix', 'Phoenix'], ['America/Denver', 'Denver, Calgary'],
+  ['America/Mexico_City', 'Mexico City'], ['America/Guatemala', 'Guatemala City, San Salvador, San José'], ['America/Chicago', 'Chicago, Houston, Winnipeg'],
+  ['America/Bogota', 'Bogotá, Lima, Panama City'], ['America/New_York', 'New York, Toronto, Washington DC'], ['America/Havana', 'Havana'],
+  ['America/Caracas', 'Caracas'], ['America/Santo_Domingo', 'Santo Domingo, San Juan'], ['America/La_Paz', 'La Paz, Manaus'], ['America/Halifax', 'Halifax'],
+  ['America/Santiago', 'Santiago'], ['America/Asuncion', 'Asunción'], ['America/St_Johns', 'St. John’s'],
+  ['America/Sao_Paulo', 'São Paulo, Rio de Janeiro'], ['America/Argentina/Buenos_Aires', 'Buenos Aires'], ['America/Montevideo', 'Montevideo'],
+  ['Atlantic/Cape_Verde', 'Praia'], ['Atlantic/Azores', 'Azores'], ['Africa/Abidjan', 'Accra, Dakar, Abidjan'], ['UTC', 'UTC (no daylight saving)'],
+  ['Europe/London', 'London, Dublin, Lisbon'], ['Africa/Casablanca', 'Casablanca'], ['Africa/Lagos', 'Lagos, Kinshasa, Algiers'],
+  ['Europe/Paris', 'Paris, Berlin, Madrid, Rome, Amsterdam, Warsaw'], ['Africa/Johannesburg', 'Johannesburg, Harare, Lusaka'], ['Africa/Cairo', 'Cairo'],
+  ['Europe/Athens', 'Athens, Helsinki, Kyiv, Bucharest'], ['Asia/Beirut', 'Beirut'], ['Asia/Jerusalem', 'Jerusalem, Tel Aviv'], ['Asia/Amman', 'Amman, Damascus'],
+  ['Europe/Istanbul', 'Istanbul'], ['Europe/Moscow', 'Moscow, Minsk'], ['Asia/Riyadh', 'Riyadh, Doha, Kuwait City'], ['Africa/Nairobi', 'Nairobi, Addis Ababa, Kampala'],
+  ['Asia/Baghdad', 'Baghdad'], ['Asia/Tehran', 'Tehran'], ['Asia/Dubai', 'Dubai, Abu Dhabi, Muscat'], ['Asia/Baku', 'Baku, Tbilisi, Yerevan'], ['Asia/Kabul', 'Kabul'],
+  ['Asia/Karachi', 'Karachi, Islamabad, Lahore'], ['Asia/Tashkent', 'Tashkent, Almaty'], ['Asia/Kolkata', 'Delhi, Mumbai, Bengaluru, Colombo'], ['Asia/Kathmandu', 'Kathmandu'],
+  ['Asia/Dhaka', 'Dhaka'], ['Asia/Yangon', 'Yangon'], ['Asia/Bangkok', 'Bangkok, Hanoi, Jakarta'], ['Asia/Shanghai', 'Beijing, Hong Kong, Taipei'],
+  ['Asia/Singapore', 'Singapore, Kuala Lumpur, Manila'], ['Australia/Perth', 'Perth'], ['Asia/Tokyo', 'Tokyo, Seoul'], ['Australia/Darwin', 'Darwin'],
+  ['Australia/Adelaide', 'Adelaide'], ['Australia/Brisbane', 'Brisbane'], ['Australia/Sydney', 'Sydney, Melbourne, Canberra'], ['Pacific/Port_Moresby', 'Port Moresby, Guam'],
+  ['Pacific/Noumea', 'Nouméa, Honiara'], ['Pacific/Auckland', 'Auckland, Wellington'], ['Pacific/Fiji', 'Suva'], ['Pacific/Tongatapu', 'Nukuʻalofa']
+].filter(([z]) => { try { new Intl.DateTimeFormat('en', { timeZone: z }); return true; } catch { return false; } });
+const utcLabel = (tz, d = new Date()) => { const m = tzOffset(d, tz), a = Math.abs(m); return `UTC${m < 0 ? '−' : '+'}${Math.floor(a / 60)}${a % 60 ? ':' + pad(a % 60) : ''}`; };
+// Two time zones that keep the same clocks all year (checked through the year, so daylight-saving dates match too)
+const sameClock = (a, b) => { const y = new Date().getFullYear(); for (let m = 0; m < 12; m++) for (const day of [1, 15]) { const d = new Date(Date.UTC(y, m, day, 12)); if (tzOffset(d, a) !== tzOffset(d, b)) return false; } return true; };
+// The choice to show selected for a hub's time zone (its own zone added to the list if none matches)
+function tzOptions(cur) {
+  const list = TZ_CHOICES.map(([z, c]) => [z, c, tzOffset(new Date(), z)]);
+  let pick = list.find(([z]) => z === cur)?.[0];
+  if (!pick && cur) { try { pick = list.find(([z]) => sameClock(z, cur))?.[0]; } catch { /* unknown zone */ } }
+  if (!pick && cur) { try { list.push([cur, tzPlace(cur), tzOffset(new Date(), cur)]); pick = cur; } catch { /* unknown zone */ } }
+  list.sort((a, b) => a[2] - b[2] || a[1].localeCompare(b[1]));
+  return opts(list.map(([z, c]) => [z, `${utcLabel(z)} · ${c}`]), pick);
+}
 // Minutes a time zone is ahead of UTC at a given moment
 function tzOffset(d, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(d).map(x => [x.type, +x.value]));
@@ -127,21 +160,21 @@ function zoned(date, time, tz) {
 const clockIn = (d, tz) => d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).replace(' AM', ' am').replace(' PM', ' pm');
 const dayIn = (d, tz) => d.toLocaleDateString('en-CA', { timeZone: tz }); // YYYY-MM-DD
 // "Wed 3:00 am–4:30 am in London", or '' when they share our time zone (or we don't know theirs)
-function theirTime(date, start, end, tz) {
+function theirTime(date, start, end, tz, place) {
   const mine = myTz();
   if (!tz || !mine || !date || !start || !ZONES.length) return '';
   try {
     const a = zoned(date, start, mine), b = zoned(date, end || start, mine); if (!a) return '';
     if (tzOffset(a, tz) === tzOffset(a, mine)) return '';
     const other = dayIn(a, tz) !== date ? a.toLocaleDateString('en-GB', { timeZone: tz, weekday: 'short' }) + ' ' : '';
-    return `${other}${clockIn(a, tz)}${end ? '–' + clockIn(b, tz) : ''} in ${tzPlace(tz)}`;
+    return `${other}${clockIn(a, tz)}${end ? '–' + clockIn(b, tz) : ''} in ${place || tzPlace(tz)}`;
   } catch { return ''; }
 }
 const nowIn = tz => { try { return clockIn(new Date(), tz); } catch { return ''; } };
 // Fill in the local-time tags in the event form as the date and times change
 function hubTimes() {
   const date = $('#ef-date')?.value, start = $('#ef-start')?.value, end = $('#ef-end')?.value;
-  document.querySelectorAll('.hubtz').forEach(el => { const t = theirTime(date, start, end, el.dataset.tz); el.textContent = t; el.hidden = !t; });
+  document.querySelectorAll('.hubtz').forEach(el => { const t = theirTime(date, start, end, el.dataset.tz, el.dataset.place); el.textContent = t; el.hidden = !t; });
 }
 
 /* ---------- Lookups ---------- */
@@ -587,7 +620,7 @@ VIEWS.account = () => {
       <label>Country<select id="h-country" name="country">${opts(COUNTRIES.includes(h.country) ? COUNTRIES : [h.country, ...COUNTRIES], h.country)}</select></label>
       <label>Region<input id="h-region" name="region" value="${esc(h.region)}"></label>
       <label>Website<input id="h-website" name="website" value="${esc(h.website)}" placeholder="https://"></label>
-      ${ZONES.length ? `<label class="full">Time zone<select id="h-tz" name="timezone">${opts(ZONES.map(z => [z, z.replace(/_/g, ' ')]), myTz())}</select><small class="mute">Other hubs see your events’ times converted to their own time. Your calendar invites use this time zone.</small></label>` : ''}
+      ${ZONES.length ? `<label class="full">Time zone<select id="h-tz" name="timezone">${tzOptions(myTz())}</select><small class="mute">Pick the city nearest you with the same time. Other hubs see your events’ times converted to their own time, and your calendar invites use this time zone.</small></label>` : ''}
       <label class="full">About<textarea id="h-about" name="about">${esc(h.about)}</textarea></label>
       <label class="full">Hub email (used to sign in)<input id="h-email" value="${esc(h.email)}" disabled></label>
     </div><div class="bar" style="margin:16px 0 0"><button class="btn">Save details</button></div></form>
@@ -786,7 +819,7 @@ function eventForm(id, preset = {}) {
       <div class="checks">${ms.map(m => `<label><input type="checkbox" name="guests" value="${m.id}" data-status="${esc(m.status)}"${e.guests.includes(m.id) ? ' checked' : ''}>${esc(m.name)}${m.status !== 'Active' ? ` <small class="mute">(${esc(m.status)})</small>` : ''}</label>`).join('')}</div></div>
     <details class="multi"${e.hubs.length ? ' open' : ''}><summary><b>Invite other hubs</b> <span class="mute" id="hubcount">${e.hubs.length ? e.hubs.length + ' selected' : 'None selected'}</span></summary>
       <input id="ef-hubsearch" type="search" placeholder="Search hubs" aria-label="Search hubs" data-filter="#hublist">
-      <div class="checks" id="hublist">${S.hubDirectory.map(h => `<label data-name="${esc(h.name.toLowerCase())}"><input type="checkbox" name="hubs" value="${esc(h.id)}"${e.hubs.includes(h.id) ? ' checked' : ''}><span>${esc(h.name)}<br><small class="mute">${esc(h.email)}</small> <small class="tztag hubtz" data-tz="${esc(h.timezone || '')}" hidden></small></span></label>`).join('')}</div>
+      <div class="checks" id="hublist">${S.hubDirectory.map(h => `<label data-name="${esc(h.name.toLowerCase())}"><input type="checkbox" name="hubs" value="${esc(h.id)}"${e.hubs.includes(h.id) ? ' checked' : ''}><span>${esc(h.name)}<br><small class="mute">${esc(h.email)}</small> <small class="tztag hubtz" data-tz="${esc(h.timezone || '')}" data-place="${esc(h.city || '')}" hidden></small></span></label>`).join('')}</div>
       <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? ' The tags show this event’s time where each hub is.' : ' No other hubs yet.'}</p></details>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
@@ -867,7 +900,7 @@ function viewEvent(id) {
       ${goingFrom(e)}
       <ul class="guests">${e.guests.map(g => `<li>${av(g)}<span>${esc(name(g))}${mem(g)?.location ? `<br><small class="mute">${esc(mem(g).location)}</small>` : ''}</span>${pill(RESP[e.resp[g] || 'none'][0], RESP[e.resp[g] || 'none'][1])}</li>`).join('')}</ul></div>`}
     ${!isPast && guestEmails(e).length ? `<div><b>Other guests</b><ul class="guests">${guestEmails(e).map(x => { const r = RESP[e.xresp?.[x] || 'none']; return `<li><span class="av">${esc(x[0].toUpperCase())}</span><span>${esc(x)}</span>${pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}
-    ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}${(() => { const t = theirTime(e.date, e.start, e.end, hubTz(h)); return t ? ` <small class="tztag">${esc(t)}</small>` : ''; })()}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
+    ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}${(() => { const t = theirTime(e.date, e.start, e.end, hubTz(h), S.hubDirectory.find(x => x.id === h)?.city); return t ? ` <small class="tztag">${esc(t)}</small>` : ''; })()}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
     { ok: '', left: `<button type="button" class="btn ghost" data-act="editEvent" data-id="${id}">Edit</button><button type="button" class="btn ghost danger" data-act="delEvent" data-id="${id}">${svg('trash')}Delete</button>` });
 }
 
