@@ -71,6 +71,9 @@ const ICONS = {
   download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
+  sunset: '<path d="M4 18h16M7 14a5 5 0 0 1 10 0M12 4v4M9.5 6.5L12 4l2.5 2.5M3 14h1.5M19.5 14H21M5.6 8.6l1 1M18.4 8.6l-1 1"/>',
+  sunrise: '<path d="M4 18h16M7 14a5 5 0 0 1 10 0M12 8V4M9.5 5.5L12 8l2.5-2.5M3 14h1.5M19.5 14H21M5.6 8.6l1 1M18.4 8.6l-1 1"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
   left: '<path d="M15 5l-7 7 7 7"/>',
@@ -181,20 +184,19 @@ function hubTimes() {
 
 /* ---------- Home: greeting, cover photo, weather ---------- */
 const hourThere = () => { try { return +new Intl.DateTimeFormat('en-US', { timeZone: myTz() || undefined, hour: 'numeric', hourCycle: 'h23' }).format(new Date()) % 24; } catch { return new Date().getHours(); } };
-const greeting = () => { const h = hourThere(); return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'; };
 // Only a photo saved by Hubkeeper itself is used as a background
 const coverUrl = c => /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(c || '') ? c : '';
-// Resize a photo in the browser to at most 1800×1200, as a JPEG small enough to save
+// Resize a photo in the browser to at most 2800×1600, as a JPEG small enough to save (under about 1 MB)
 function shrinkPhoto(file) {
   return new Promise((ok, no) => {
     const src = URL.createObjectURL(file), img = new Image();
     img.onerror = () => { URL.revokeObjectURL(src); no(new Error('unreadable')); };
     img.onload = () => {
-      const k = Math.min(1, 1800 / img.naturalWidth, 1200 / img.naturalHeight), c = document.createElement('canvas');
+      const k = Math.min(1, 2800 / img.naturalWidth, 1600 / img.naturalHeight), c = document.createElement('canvas');
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(src);
-      let q = 0.85, url = c.toDataURL('image/jpeg', q);
-      while (url.length > 1300000 && q > 0.4) { q -= 0.1; url = c.toDataURL('image/jpeg', q); }
+      let q = 0.9, url = c.toDataURL('image/jpeg', q);
+      while (url.length > 1300000 && q > 0.5) { q -= 0.05; url = c.toDataURL('image/jpeg', q); }
       url.length > 1300000 ? no(new Error('too big')) : ok(url);
     };
     img.src = src;
@@ -212,9 +214,16 @@ function placeHub() {
     if (!dlg.open) render();
   }).catch(err => console.warn('Location lookup:', err.message)).finally(() => { placing = false; });
 }
-// "☀ Seattle · 4:12 pm · 45°F, light rain · sunset 4:21 pm"
-function wxLine() {
-  const h = S.hub; if (!h.city) return '';
+// Today's date, local time and weather, each in its own small chip under the hub's name
+function infoChips() {
+  const h = S.hub, hr = hourThere(), now = new Date(), tz = myTz() || undefined;
+  const chip = (icon, text, title = '') => `<span class="infochip"${title ? ` title="${esc(title)}"` : ''}>${svg(icon)}${esc(text)}</span>`;
+  const d = wxData();
+  return `<div class="infochips">${chip('calendar', now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone: tz }))}${chip(hr >= 6 && hr < 18 ? 'sun' : 'moon', clockIn(now, tz) + (h.city ? ' in ' + h.city : ''))}${d ? chip('cloud', `${d.temp}, ${d.sky}`) + (d.next ? chip(d.next[0] === 'sunset' ? 'sunset' : 'sunrise', `${d.next[0] === 'sunset' ? 'Sunset' : 'Sunrise'} ${time12(d.next[1].slice(11, 16))}`) : '') + '<a class="wxcredit" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather: Open-Meteo</a>' : ''}</div>`;
+}
+// The weather where the hub is, fetched in the background (null until it arrives)
+function wxData() {
+  const h = S.hub; if (!h.city) return null;
   const key = `${h.lat},${h.lon}`, w = S.wx?.key === key ? S.wx : null;
   if (h.lat != null && (!w || (!w.busy && Date.now() - w.at > 20 * 60000))) {
     S.wx = { key, busy: true, at: Date.now(), data: w?.data };
@@ -222,8 +231,7 @@ function wxLine() {
       .catch(() => { S.wx = { key, at: Date.now(), data: null }; })
       .finally(() => { if (S.ui.route === 'home' && !dlg.open) render(); });
   }
-  const hr = hourThere(), d = w?.data;
-  return `<p class="wx">${svg(hr >= 6 && hr < 18 ? 'sun' : 'moon')}<span>${esc(h.city)} · ${esc(clockIn(new Date(), myTz() || undefined))}${d ? ` · ${esc(d.temp)}, ${esc(d.sky)}${d.next ? ` · ${d.next[0]} ${time12(d.next[1].slice(11, 16))}` : ''}` : ''}</span>${d ? '<a class="wxcredit" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather: Open-Meteo</a>' : ''}</p>`;
+  return w?.data || null;
 }
 
 /* ---------- Lookups ---------- */
@@ -441,7 +449,7 @@ VIEWS.reset = () => `<div class="auth"><form class="authcard" data-form="newpass
 
 // Each box on the home page. Hubs choose which to show and in what order (saved in hub.home).
 const BOXES = {
-  map: { title: 'Hubs around the world', icon: 'globe', href: 'messages', wide: true, body: () => {
+  map: { title: 'Hubs around the world', icon: 'globe', href: 'messages', full: true, body: () => {
     if (!worldReady()) { loadWorld().then(() => { if (S.ui.route === 'home' && !dlg.open) render(); }).catch(err => console.warn('Map:', err.message)); return '<div class="mapwait"></div>'; }
     const placed = S.hubDirectory.filter(h => h.lat != null && h.lon != null);
     const dots = placed.map(h => ({ lat: h.lat, lon: h.lon, label: esc(`${h.name} · ${[h.city, h.country].filter(Boolean).join(', ')}${h.timezone ? ` · ${nowIn(h.timezone)} there` : ''}`) }));
@@ -482,15 +490,17 @@ VIEWS.home = () => {
   const act = S.members.filter(m => m.status === 'Active').length;
   const order = S.hub.home.filter(k => BOXES[k]), hidden = Object.keys(BOXES).filter(k => !order.includes(k)), ed = S.ui.edit;
   const card = (k, i) => { const b = BOXES[k], h = `<h3>${svg(b.icon)}${b.title}</h3>`;
-    return ed ? `<div class="card edit${b.wide ? ' wide' : ''}" draggable="true" data-box="${k}">
+    const cls = b.full ? ' full' : b.wide ? ' wide' : '';
+    return ed ? `<div class="card edit${cls}" draggable="true" data-box="${k}">
         <div class="tools"><span class="grip" title="Drag to move">${svg('grip')}</span>${h}<span class="grow"></span>
         <button class="icon" data-act="boxMove" data-k="${k}" data-d="-1" aria-label="Move ${b.title} earlier"${i ? '' : ' disabled'}>${svg('left')}</button>
         <button class="icon" data-act="boxMove" data-k="${k}" data-d="1" aria-label="Move ${b.title} later"${i < order.length - 1 ? '' : ' disabled'}>${svg('right')}</button>
         <button class="icon" data-act="boxRemove" data-k="${k}" aria-label="Remove ${b.title}">${svg('x')}</button></div>${b.body()}</div>`
-      : `<a class="card${b.wide ? ' wide' : ''}" href="#${b.href}">${h}${b.body()}</a>`; };
+      : `<a class="card${cls}" href="#${b.href}">${h}${b.body()}</a>`; };
   const cover = coverUrl(S.hub.cover);
-  return `<section class="hello${cover ? ' hascover' : ''}"${cover ? ` style="--cover:url('${cover}')"` : ''}>${logo(60)}<div class="grow"><h1>${greeting()}, ${esc(S.hub.name)}</h1><p class="mute">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone: myTz() || undefined })} · ${act} active members · ${upcoming().length} upcoming events</p>${wxLine()}</div>
-    ${ed ? `<button class="btn" data-act="editHome">${svg('check')}Done</button>` : `<button class="btn ghost" data-act="editHome">Customise</button>`}</section>
+  return `<section class="hello${cover ? ' hascover' : ''}"${cover ? ` style="--cover:url('${cover}')"` : ''}>${logo(60)}<div class="grow"><h1>${esc(S.hub.name)}</h1></div>
+    ${ed ? `<button class="btn" data-act="editHome">${svg('check')}Done</button>` : `<button class="btn ghost" data-act="editHome">Customise</button>`}
+    ${infoChips()}</section>
   ${ed ? `<div class="editbar"><p>Drag boxes to reorder them, or use the arrows. Remove the ones you don’t need.</p>
     ${hidden.length ? `<div class="chips"><span class="mute">Add a box:</span>${hidden.map(k => `<button class="btn ghost" data-act="boxAdd" data-k="${k}">${svg('plus')}${BOXES[k].title}</button>`).join('')}</div>` : ''}
     <button class="btn ghost" data-act="boxReset" style="align-self:flex-start">Reset to default layout</button></div>` : ''}
@@ -685,12 +695,12 @@ VIEWS.account = () => {
     <section class="panel"><h2>Logo</h2><div class="logobox">${logo(72)}
       <label class="btn ghost" for="logoUp" style="font-size:16px">${svg('upload')}Upload logo</label><input type="file" id="logoUp" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden>
       ${h.logo ? `<button class="btn ghost danger" data-act="logoRemove">Remove</button>` : ''}</div>
-      <p class="note" style="margin-top:10px">PNG, JPG or SVG, square works best, up to 1 MB.</p></section>
+      <p class="note" style="margin-top:10px">PNG, JPG or SVG, up to 1 MB. Square, at least <b>256 × 256 pixels</b>, stays sharp (SVG is always sharp).</p></section>
     <section class="panel"><h2>Cover photo</h2>
       ${coverUrl(h.cover) ? `<div class="coverprev" style="--cover:url('${coverUrl(h.cover)}')"></div>` : '<p class="note">A photo across the top of your Home page, such as your city’s skyline or your hub together.</p>'}
       <div class="logobox" style="margin-top:12px"><label class="btn ghost" for="coverUp" style="font-size:16px">${svg('upload')}${h.cover ? 'Change photo' : 'Upload photo'}</label><input type="file" id="coverUp" accept="image/*" hidden>
       ${h.cover ? `<button class="btn ghost danger" data-act="coverRemove">Remove</button>` : ''}</div>
-      <p class="note" style="margin-top:10px">Wide photos work best; it’s resized automatically. Only your hub sees it.</p></section>
+      <p class="note" style="margin-top:10px">For a sharp banner, use a wide (landscape) photo at least <b>2400 × 800 pixels</b>, such as one straight from a phone or camera. Small or cropped images, like ones saved from social media, look blurry. Only your hub sees it.</p></section>
   </div>
   <div class="stack-y">
     <section class="panel"><h2>Colour theme</h2>

@@ -73,6 +73,6 @@ export function loadWorld() {
 export function worldMap(dots) {
   return `<svg class="worldmap" viewBox="0 0 ${W} ${H}" role="img" aria-label="Map of hubs on Hubkeeper">
     <path class="land" d="${land}"/>
-    ${dots.map(d => { const [x, y] = project(d.lat, d.lon); return `<g class="dot${d.me ? ' me' : ''}"><title>${d.label}</title><circle class="halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 11 : 8}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 5 : 4}"/></g>`; }).join('')}
+    ${dots.map(d => { const [x, y] = project(d.lat, d.lon); return `<g class="dot${d.me ? ' me' : ''}"><title>${d.label}</title><circle class="halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 6.5 : 5}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 3.2 : 2.7}"/></g>`; }).join('')}
   </svg>`;
 }
