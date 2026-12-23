@@ -195,6 +195,16 @@ move to each hub's own Google Drive.
    Optional: `HUB_QUOTA_MB` for each hub's space (default 1000).
 5. Run `supabase/migrations/20261225000000_file_uploads.sql` in the SQL editor.
 
+**Planned, after Google verification passes: Google Drive for hubs with Google connected.**
+Hubs that have connected Google store new uploads in a "Hubkeeper" folder in their own Drive (same
+folders inside), so the files stay with the hub's Google account through leadership handovers and
+cost nothing here. Other hubs keep using R2. Agreed details:
+- A "Move my files to Google Drive" button for hubs that connect Google later.
+- Use the `drive.file` permission (only files Hubkeeper creates); optionally a "Choose from Google
+  Drive" button so a hub can add files already in its Drive.
+- If a hub disconnects Google, its files stay in its Drive and the page asks it to reconnect.
+- Check whether adding `drive.file` to the verified app needs another Google review.
+
 ## Leadership handover
 
 Each hub signs in with its own shared account, so a new team takes over by receiving the hub
