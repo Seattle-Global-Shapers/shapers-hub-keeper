@@ -7,7 +7,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
 
 - **Home**: a dashboard of boxes the hub can reorder, remove and add.
 - **Members**: profiles with age, age-out date (members move to Alumni automatically at 30),
-  Toplink access, attendance rate and projects. Columns can be customised.
+  location, Toplink access, attendance rate and projects. Columns can be customised.
+  Events show where the members who are going are based, to help pick a place.
 - **Attendance**: a grid of members against past events. Monthly meetings count for everyone,
   project meetings count for that project's team, and coming to any event earns credit.
   Excused absences never count. Walk-ins can be marked present.
@@ -15,13 +16,18 @@ Each hub's leadership team signs in with the hub's shared account and can:
   status history and linked meetings.
 - **Calendar**: month view and upcoming list, with other hubs invited to events. With the hub's
   Google account connected, events go into its Google Calendar with a Meet link, Google emails
-  the invites and updates, and guests' replies show in Hubkeeper.
+  the invites and updates, and guests' replies show in Hubkeeper. Each hub has a time zone
+  (set from its browser, changeable on Account), and invited hubs show with the event's time in
+  their own local time.
 - **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos)
   with file uploads (up to 50 MB each, dragged in or chosen), opening, downloading, renaming and
-  moving. Only the hub can open its files.
+  moving. Folders can be added, renamed and deleted (with their files). Only the hub can open its files.
 - **Messages**: private conversations between hubs, plus an "All hubs" announcements channel
-  that only global admins can post in. New messages arrive live.
-- **Account**: hub details, logo, colour themes, the Google connection, email notification
+  that only global admins can post in. New messages arrive live, and a conversation shows the
+  other hub's local time.
+- **Light and dark mode**: the sun/moon button at the top switches between them on that device
+  (until it's pressed, Hubkeeper follows the device's own setting).
+- **Account**: hub details, logo, colour themes, time zone, the Google connection, email notification
   defaults (sent from the hub's Gmail: added to a project, assigned a task, and a reminder 2 days
   before a task is due), and
   "Sign out of all devices" for leadership handover.
@@ -194,6 +200,9 @@ move to each hub's own Google Drive.
    overview page), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` (`hubkeeper-files`).
    Optional: `HUB_QUOTA_MB` for each hub's space (default 1000).
 5. Run `supabase/migrations/20261225000000_file_uploads.sql` in the SQL editor.
+
+Whenever `supabase/functions/files/index.ts` changes, paste the new code into the `files` function
+in Supabase and deploy it again (the secrets stay).
 
 **Planned, after Google verification passes: Google Drive for hubs with Google connected.**
 Hubs that have connected Google store new uploads in a "Hubkeeper" folder in their own Drive (same

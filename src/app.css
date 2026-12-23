@@ -345,3 +345,5 @@ table.mini th,table.mini td{padding:6px 10px;font-size:13px;white-space:nowrap}
 .drop svg{width:28px;height:28px}
 body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .acts{display:inline-flex;gap:2px}
+.tztag{display:inline-block;font-size:12px;font-weight:600;color:var(--ink);background:color-mix(in srgb,var(--accent) 16%,var(--bg));border-radius:999px;padding:1px 8px;white-space:nowrap}
+.foldbar{margin:-4px 0 10px}

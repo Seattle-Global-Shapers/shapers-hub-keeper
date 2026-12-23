@@ -109,6 +109,21 @@ async function deleteFile(hub: Hub, id: string) {
   return {};
 }
 
+// A folder and everything in it. Stored files go first, so nothing is left behind in storage.
+async function deleteFolder(hub: Hub, folderId: string) {
+  const folder = must(await db.from('folders').select('id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle());
+  if (!folder) throw new Problem('That folder wasn’t found.', 404);
+  const files = must(await db.from('files').select('id, storage_key').eq('folder_id', folderId).eq('hub_id', hub.id)) as FileRow[];
+  for (const f of files) {
+    if (!f.storage_key?.startsWith(hub.id + '/')) continue;
+    const r = await removeObject(f.storage_key);
+    if (!r.ok && r.status !== 404) throw new Problem('Some files couldn’t be deleted. Try again.', 502);
+    must(await db.from('files').delete().eq('id', f.id));
+  }
+  must(await db.from('folders').delete().eq('id', folderId).eq('hub_id', hub.id));
+  return { deleted: files.length };
+}
+
 async function callerHub(req: Request): Promise<Hub> {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
@@ -130,6 +145,7 @@ Deno.serve(async req => {
       case 'done': return reply(await finishUpload(hub, String(body.fileId)));
       case 'open': return reply(await openFile(hub, String(body.fileId), Boolean(body.download)));
       case 'delete': return reply(await deleteFile(hub, String(body.fileId)));
+      case 'deleteFolder': return reply(await deleteFolder(hub, String(body.folderId)));
       default: throw new Problem('Unknown request.');
     }
   } catch (err) {

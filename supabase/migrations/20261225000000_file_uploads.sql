@@ -15,5 +15,5 @@ alter table public.files
 revoke insert, update, delete on public.files from authenticated;
 grant update (name, folder_id) on public.files to authenticated;
 
--- Deleting a folder would leave its files behind in storage, and the app doesn't offer it yet
+-- Folders are deleted through the files function, which removes their stored files first
 revoke delete on public.folders from authenticated;
