@@ -55,11 +55,12 @@ const memberIn = (m, hubId) => ({
   toplink: !!m.toplink, alumni_since: nul(m.alumniSince), auto_alumni: !!m.autoAlumni
 });
 
-export async function loadHub(hub) {
+// For a project lead (opts.lead), members come with names and emails only
+export async function loadHub(hub, opts = {}) {
   const id = hub.id;
   const q = t => sb.from(t).select('*').eq('hub_id', id);
   const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory] = await Promise.all([
-    q('members').order('name'), q('projects').order('created_at'), q('project_team'), q('project_history').order('id'),
+    opts.lead ? sb.rpc('lead_people').then(r => ({ ...r, data: (r.data || []).map(m => ({ role: 'Member', phone: '', location: '', focus: '', notes: '', birthday: null, joined: null, toplink: false, alumni_since: null, auto_alumni: false, ...m })) })) : q('members').order('name'), q('projects').order('created_at'), q('project_team'), q('project_history').order('id'),
     q('tasks').order('created_at'), q('events'), q('event_people'), q('event_hubs'),
     q('folders').order('position').order('created_at'), q('files').order('created_at', { ascending: false }),
     sb.rpc('hub_directory')
@@ -88,10 +89,7 @@ export async function loadHub(hub) {
         hresp: Object.fromEntries(hs.map(x => [x.guest_hub_id, x.response]))
       };
     }),
-    folders: folders.map(f => ({
-      id: f.id, name: f.name,
-      files: files.filter(x => x.folder_id === f.id && x.uploaded !== false).map(x => ({ id: x.id, name: x.name, size: Number(x.size), type: x.content_type || '', date: x.created_at.slice(0, 10) }))
-    })),
+    folders: folderList(folders, files),
     hubDirectory: dir,
     convs: await loadConversations(id, dir)
   };
@@ -159,6 +157,22 @@ export async function saveEventPeople(e, hubId) {
 }
 // Google Calendar and Gmail go through the server-side `google` function (supabase/functions/google)
 export const google = (action, args) => callFunction('google', action, args, 'couldn’t reach Google');
+// Folders with their finished files. A project's own folder has `project`; `open` means project leads can open it.
+const folderList = (folders, files) => folders.map(f => ({
+  id: f.id, name: f.name, project: f.project_id || '', open: !!f.leads_open,
+  files: files.filter(x => x.folder_id === f.id && x.uploaded !== false).map(x => ({ id: x.id, name: x.name, size: Number(x.size), type: x.content_type || '', date: x.created_at.slice(0, 10) }))
+}));
+export async function loadFolders(hubId) {
+  const [folders, files] = await Promise.all([
+    sb.from('folders').select('*').eq('hub_id', hubId).order('position').order('created_at'),
+    sb.from('files').select('*').eq('hub_id', hubId).order('created_at', { ascending: false })
+  ].map(p => p.then(must)));
+  return folderList(folders, files);
+}
+export const setFolderOpen = (id, open) => sb.from('folders').update({ leads_open: open }).eq('id', id).then(must);
+/* ---------- Project leads ---------- */
+export const leadInfo = () => sb.rpc('lead_info').then(must);
+export const leadHub = id => sb.from('hubs').select('*').eq('id', id).single().then(must);
 // File storage goes through the server-side `files` function (supabase/functions/files)
 export const files = (action, args) => callFunction('files', action, args, 'couldn’t reach file storage');
 async function callFunction(name, action, args = {}, fallback) {

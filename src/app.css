@@ -376,3 +376,5 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 @media(prefers-reduced-motion:reduce){.worldmap .dot.me .halo{animation:none}}
 .mapwait{aspect-ratio:720/284;border-radius:8px;background:var(--pale)}
 .maptext{margin:8px 0 0;font-size:14px}
+.openmark{font-size:11px;font-weight:600;color:var(--accent);margin-left:2px}
+.foldbar .note{margin:0}

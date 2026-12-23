@@ -49,6 +49,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Google Calendar invites, Meet links and guests' replies | Working once a hub connects Google (Account page) |
 | Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
 | File uploads (Cloudflare R2) | Working once R2 is set up (see "File storage" below) |
+| Project leads with their own sign-in | Working (see "Project leads" below) |
 
 Until Google verifies the Calendar and Gmail permissions, connecting shows an "unverified app"
 warning that can be clicked through (see "Google Calendar and Gmail" below).
@@ -216,6 +217,28 @@ cost nothing here. Other hubs keep using R2. Agreed details:
   Drive" button so a hub can add files already in its Drive.
 - If a hub disconnects Google, its files stay in its Drive and the page asks it to reconnect.
 - Check whether adding `drive.file` to the verified app needs another Google review.
+
+## Project leads
+
+A member who leads a project that isn't Completed can sign in with their own email address
+(hubkeeper.org/#lead to create the account, or Continue with Google). The database recognises
+them by matching that email to the member's email in the hub, so nothing needs switching on.
+On the project page, leadership can press "Invite … to Hubkeeper" to send them the link (from the
+hub's Gmail when Google is connected; otherwise the text is shown to copy).
+
+A lead sees Projects, Calendar and Documents only:
+- All the hub's projects; they change only the ones they lead (tasks, team, description, status),
+  and can't create or delete projects or hand the lead role to someone else.
+- The whole calendar; they create and change only meetings linked to their project. Invites go out
+  from the hub's Google Calendar, and they can email only their project team.
+- Members' names and emails only (for teams and tasks). No attendance, messages or Account page.
+- Documents: each project gets its own folder automatically (renamed with the project; it can't be
+  deleted while the project exists). The lead can add, rename, move and delete files there. Leadership
+  can mark other folders "Open to project leads" so leads can open (not change) them.
+
+Access ends as soon as they no longer lead an active project (Completed, or someone else made lead,
+or their email changed on the member record) and comes back if they lead one again.
+The rules live in `supabase/migrations/20261228000000_project_leads.sql` and in both edge functions.
 
 ## Leadership handover
 

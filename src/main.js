@@ -93,12 +93,17 @@ const DEFAULT_HOME = ['upcoming', 'members', 'attendance', 'projects', 'tasks', 
 const blankHub = () => ({ id: null, name: 'Hubkeeper', city: '', country: '', region: '', email: '', website: '', about: '', logo: '', theme: { ...THEMES[0] }, home: [...DEFAULT_HOME], memberCols: ['status', 'age', 'attendance', 'projects', 'toplink'] });
 // phase: loading | out (signed out) | nohub (signed in, no hub yet) | pending | recovery (setting a new password) | in
 const fresh = () => ({
-  phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false,
+  phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
   ui: { route: '', q: '', status: 'All', atype: 'All', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
+/* Project leads see only these pages, and change only their own projects, meetings and folders */
+const LEAD_PAGES = ['projects', 'project', 'calendar', 'documents'];
+const mine = p => !S.lead || (p && S.lead.projects.includes(p.id || p));
+const myEvent = e => !S.lead || (e && S.lead.projects.includes(e.project));
+const myFolder = f => !S.lead || (f && f.project && S.lead.projects.includes(f.project));
 
 /* ---------- Saving ---------- */
 // Run a database write. Pages have already updated, so on failure say so and reload what's really saved.
@@ -292,18 +297,21 @@ function applyTheme() {
 }
 
 /* ---------- Shell ---------- */
-const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading'];
+const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading', 'lead', 'leadoff'];
 const HIST = []; let goingBack = false; // pages visited, for the Back button
 function route() {
   let h = location.hash.slice(1);
   const P = S.phase;
   if (P === 'loading') h = 'loading';
-  else if (P === 'out') { if (!['welcome', 'login', 'register'].includes(h)) h = 'welcome'; }
+  else if (P === 'out') { if (!['welcome', 'login', 'register', 'lead'].includes(h)) h = 'welcome'; }
+  else if (P === 'leadoff') h = 'leadoff';
   else if (P === 'nohub') h = 'register';
   else if (P === 'pending') h = 'submitted';
   else if (P === 'recovery') h = 'reset';
   else {
-    if (!h || PUBLIC.includes(h)) h = 'home';
+    if (!h || PUBLIC.includes(h)) h = S.lead ? 'projects' : 'home';
+    if (S.lead && !LEAD_PAGES.includes(h.split('-')[0])) h = 'projects';
+    if (S.lead && location.hash.slice(1) !== h) history.replaceState(null, '', '#' + h); // the address bar shows where they are
     if (!H() && !['admin', 'messages'].includes(h)) h = 'admin'; // a global admin without a hub of their own
   }
   if (h === 'admin' && !S.admin) h = 'home';
@@ -319,8 +327,8 @@ function side() {
   const r = S.ui.route.split('-')[0];
   const active = k => r === k || (k === 'members' && r === 'member') || (k === 'projects' && r === 'project');
   const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
-  return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)} ${flag(S.hub.country)}</b><small>${esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
-  <nav>${(H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
+  return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)} ${flag(S.hub.country)}</b><small>${S.lead ? `Project lead · ${esc(name(S.lead.memberId))}` : esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
+  <nav>${(S.lead ? NAV.filter(([k]) => LEAD_PAGES.includes(k)) : H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
   <div class="grow"></div>
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
@@ -332,7 +340,7 @@ function render() {
   const r = S.ui.route, base = r.split('-')[0];
   if (S.auth) {
     $('#side').innerHTML = side();
-    $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu">${svg('menu')}</button>${base !== 'home' ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span><button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
+    $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu">${svg('menu')}</button>${base !== (S.lead ? 'projects' : 'home') ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span><button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
   }
   const v = VIEWS[base] || VIEWS.home;
   $('#main').innerHTML = v(r.slice(base.length + 1));
@@ -403,14 +411,14 @@ VIEWS.welcome = () => {
 VIEWS.login = () => `<div class="auth"><form class="authcard" data-form="login">
   <a href="#welcome" class="back">← Back</a>
   <h1>Sign in to your hub</h1>
-  <p class="mute">Use your hub’s shared email account.</p>
+  <p class="mute">Use your hub’s shared email account. Project leads use their own email.</p>
   <div class="gsi" data-gsi><button type="button" class="btn gbtn" data-act="google"><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>Continue with Google</button></div>
   <div class="or">or use email and password</div>
-  <label>Hub email<input id="lemail" name="email" type="email" autocomplete="username" placeholder="hub@example.com" required></label>
+  <label>Email<input id="lemail" name="email" type="email" autocomplete="username" placeholder="hub@example.com" required></label>
   <label>Password<input id="lpass" name="password" type="password" autocomplete="current-password" required></label>
   <button class="btn full">Sign in</button>
   <p class="err" id="loginerr" role="alert"></p>
-  <p class="note"><button type="button" class="linkbtn" data-act="forgot">Forgot your password?</button> A reset link goes to the hub email. New hub? <a href="#register">Register here</a>.</p>
+  <p class="note"><button type="button" class="linkbtn" data-act="forgot">Forgot your password?</button> A reset link goes to that email. New hub? <a href="#register">Register here</a>. Invited as a project lead? <a href="#lead">Create your account</a>.</p>
 </form></div>`;
 
 const GOOGLE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>`;
@@ -433,6 +441,26 @@ VIEWS.register = () => {
   <p class="err" id="regerr" role="alert"></p>
 </form></div>`;
 };
+
+// Project leads create their own account; the database gives them access while they lead a project
+VIEWS.lead = () => `<div class="auth"><form class="authcard" data-form="leadSignup">
+  <a href="#welcome" class="back">← Back</a>
+  <h1>Project lead account</h1>
+  <p class="mute">If your hub has made you the lead of a project, create your account with the email address your hub has for you. You’ll see your hub’s projects, calendar and your project’s documents.</p>
+  <div class="gsi" data-gsi><button type="button" class="btn gbtn full" data-act="google">${GOOGLE_ICON}Continue with Google</button></div>
+  <div class="or">or, if that email isn’t a Google account</div>
+  <label>Your email<input id="leemail" name="email" type="email" autocomplete="username" required></label>
+  <label>Choose a password<input id="lepass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" required></label>
+  <button class="btn full">Create account</button>
+  <p class="err" id="leaderr" role="alert"></p>
+  <p class="note">Already have an account? <a href="#login">Sign in</a>.</p>
+</form></div>`;
+
+VIEWS.leadoff = () => `<div class="auth"><div class="authcard">
+  <h1>No active project right now</h1>
+  <p>You’re signed in as <b>${esc(S.email)}</b>, but you aren’t leading an active project at the moment, so there’s nothing to show. When your hub makes you the lead of a project again, sign in and it will open straight away.</p>
+  <button class="btn full" data-act="recheck">Check again</button>
+  <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
 
 VIEWS.submitted = () => `<div class="auth"><div class="authcard">
   <h1>Thanks, request sent</h1>
@@ -592,28 +620,29 @@ VIEWS.attendance = () => {
   : '<p class="empty">No past events of this type yet.</p>'}`;
 };
 
-VIEWS.projects = () => `<div class="bar"><p class="mute">${S.projects.length} projects. Open one to update its status and tasks.</p><span class="grow"></span><button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button></div>
+VIEWS.projects = () => `<div class="bar"><p class="mute">${S.lead ? `${S.projects.length} projects. You can update the ${S.lead.projects.length === 1 ? 'one' : 'ones'} you lead.` : `${S.projects.length} projects. Open one to update its status and tasks.`}</p><span class="grow"></span>${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button>`}</div>
   <div class="board">${Object.keys(PSTATUS).map(s => { const list = S.projects.filter(p => p.status === s); return `<section class="lane"><h3><span>${s}</span><span class="mute">${list.length}</span></h3>
-  ${list.map(p => { const d = p.tasks.filter(t => t.done).length, n = p.tasks.length; return `<a class="pcard" href="#project-${p.id}"><b>${esc(p.name)}</b>
+  ${list.map(p => { const d = p.tasks.filter(t => t.done).length, n = p.tasks.length; return `<a class="pcard" href="#project-${p.id}"><b>${esc(p.name)}${S.lead && mine(p) ? ` ${pill('You lead', 'acc')}` : ''}</b>
     <span class="meter"><span class="track"><i style="width:${n ? d / n * 100 : 0}%"></i></span><small>${d}/${n}</small></span>
     <span class="pmeta">${av(p.lead)}<span>${esc(name(p.lead))}</span><span class="grow"></span><span>${p.due ? 'Due ' + fmt(p.due, { day: 'numeric', month: 'short' }) : ''}</span></span></a>`; }).join('') || '<p class="note" style="padding:4px">None</p>'}</section>`; }).join('')}</div>`;
 
 VIEWS.project = id => {
   const p = proj(id); if (!p) return `<p class="empty">That project was deleted. <a href="#projects">Back to projects</a></p>`;
   const d = p.tasks.filter(t => t.done).length, n = p.tasks.length;
-  const meets = sorted().filter(e => e.project === id);
-  return `<section class="hello"><div class="grow"><h1>${esc(p.name)}</h1><p class="mute">Led by ${esc(name(p.lead))}${p.due ? ' · due ' + fmt(p.due) : ''}</p></div>
-    <label>Status<select id="projstatus-${id}" data-change="projStatus" data-id="${id}">${opts(Object.keys(PSTATUS), p.status)}</select></label></section>
-  <div class="bar"><button class="btn ghost" data-act="projectForm" data-id="${id}">Edit project</button><button class="btn ghost" data-act="eventForm" data-project="${id}">${svg('calendar')}Schedule meeting</button><button class="btn ghost danger" data-act="delProject" data-id="${id}">${svg('trash')}Delete</button></div>
+  const meets = sorted().filter(e => e.project === id), can = mine(p), ro = can ? '' : ' disabled';
+  const lm = mem(p.lead);
+  return `<section class="hello"><div class="grow"><h1>${esc(p.name)}</h1><p class="mute">Led by ${esc(name(p.lead))}${p.due ? ' · due ' + fmt(p.due) : ''}${!S.lead && lm && p.status !== 'Completed' ? ` · <button class="linkbtn" data-act="leadInvite" data-id="${id}">Invite ${esc(lm.name.split(' ')[0])} to Hubkeeper</button>` : ''}</p></div>
+    ${can ? `<label>Status<select id="projstatus-${id}" data-change="projStatus" data-id="${id}">${opts(Object.keys(PSTATUS), p.status)}</select></label>` : pill(p.status, 'gray')}</section>
+  ${can ? `<div class="bar"><button class="btn ghost" data-act="projectForm" data-id="${id}">Edit project</button><button class="btn ghost" data-act="eventForm" data-project="${id}">${svg('calendar')}Schedule meeting</button>${S.lead ? '' : `<button class="btn ghost danger" data-act="delProject" data-id="${id}">${svg('trash')}Delete</button>`}</div>` : `<p class="note" style="margin-bottom:16px">You can see this project. Only its lead and the hub’s leadership can change it.</p>`}
   <div class="cols">
     <section class="panel" style="grid-column:span 2;min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
       <div class="track" style="margin-bottom:14px"><i style="width:${n ? d / n * 100 : 0}%"></i></div>
-      ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''} aria-label="Done: ${esc(t.title)}">
-        <button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></button>
-        <button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button></div>`).join('') || '<p class="mute">No tasks yet.</p>'}
-      <div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div></section>
+      ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''}${ro} aria-label="Done: ${esc(t.title)}">
+        <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
+        ${can ? `<button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button>` : ''}</div>`).join('') || '<p class="mute">No tasks yet.</p>'}
+      ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div>` : ''}</section>
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
-      <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
+      <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => S.lead ? `<span class="chipm">${av(m)}${esc(name(m))}</span>` : `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
     <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
     <section class="panel"><h2>Meetings</h2>${meets.map(e => `<button class="li" data-act="viewEvent" data-id="${e.id}" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)}</small></span></button>`).join('') || '<p class="mute">No meetings scheduled.</p>'}</section>
   </div>`;
@@ -630,9 +659,9 @@ VIEWS.calendar = () => {
     <h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon" data-act="calMove" data-d="1" aria-label="Next month">${svg('right')}</button>
     <button class="btn ghost" data-act="calMove" data-d="0">Today</button><span class="grow"></span>
-    <button class="btn" data-act="eventForm">${svg('plus')}New event</button></div>
+    ${S.lead && !S.lead.projects.length ? '' : `<button class="btn" data-act="eventForm">${svg('plus')}${S.lead ? 'New project meeting' : 'New event'}</button>`}</div>
   ${S.hub.google ? `<p class="sync"><span class="dot"></span>Events go into the Google Calendar of ${esc(S.hub.google)}, which emails the invites. Replies update here.</p>`
-    : `<p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper only. <a href="#account">Connect Google</a> to send invites with a Meet link and see guests’ replies.</p>`}
+    : `<p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper only. ${S.lead ? 'Invites are emailed once the hub’s leadership connects Google.' : '<a href="#account">Connect Google</a> to send invites with a Meet link and see guests’ replies.'}</p>`}
   <div class="grid7 dows">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div>${d}</div>`).join('')}</div>
   <div class="grid7 month">${cells.map(d => { const evs = sorted().filter(e => e.date === d); return `<div class="day${d.slice(0, 7) !== c ? ' other' : ''}${d === t ? ' today' : ''}" data-act="eventForm" data-date="${d}" aria-label="${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}">
     <span class="dn">${parse(d).getDate()}</span>${evs.map(e => `<button class="chip" style="--c:${ETYPES[e.type] || ETYPES.Other}" data-act="viewEvent" data-id="${e.id}" title="${esc(e.title)}">${time12(e.start).replace(':00', '').replace(' ', '')} ${esc(e.title)}</button>`).join('')}</div>`; }).join('')}</div>
@@ -644,15 +673,19 @@ VIEWS.documents = () => {
   const all = S.folders.flatMap(x => x.files.map(file => ({ ...file, folder: x })));
   const list = (f === 'all' ? all : all.filter(x => x.folder.id === f)).sort((a, b) => b.date.localeCompare(a.date));
   const used = all.reduce((a, x) => a + x.size, 0);
-  return `<div class="bar"><p class="mute">${all.length} files · ${size(used)} used</p><span class="grow"></span>
-    <button class="btn ghost" data-act="folderForm">${svg('plus')}New folder</button>
-    <button class="btn" data-act="uploadForm"${S.folders.length ? '' : ' disabled title="Create a folder first"'}>${svg('upload')}Upload files</button></div>
+  const writable = S.folders.filter(myFolder), cur = S.folders.find(x => x.id === f), curProj = cur?.project && proj(cur.project);
+  return `<div class="bar"><p class="mute">${S.lead ? 'Your project’s folder, and folders the hub has opened to project leads.' : `${all.length} files · ${size(used)} used`}</p><span class="grow"></span>
+    ${S.lead ? '' : `<button class="btn ghost" data-act="folderForm">${svg('plus')}New folder</button>`}
+    <button class="btn" data-act="uploadForm"${writable.length ? '' : ` disabled title="${S.lead ? 'You can add files to your project’s folder' : 'Create a folder first'}"`}>${svg('upload')}Upload files</button></div>
   <div class="folders" role="tablist" aria-label="Folders"><button class="${f === 'all' ? 'on' : ''}" data-act="folder" data-id="all" role="tab" aria-selected="${f === 'all'}">All files <span>${all.length}</span></button>
-    ${S.folders.map(x => `<button class="${f === x.id ? 'on' : ''}" data-act="folder" data-id="${x.id}" role="tab" aria-selected="${f === x.id}">${svg('documents')}${esc(x.name)} <span>${x.files.length}</span></button>`).join('')}</div>
-  ${S.folders.some(x => x.id === f) ? `<div class="bar foldbar"><span class="grow"></span><button class="btn ghost sm" data-act="folderRename" data-id="${f}">${svg('edit')}Rename folder</button><button class="btn ghost sm danger" data-act="folderDelete" data-id="${f}">${svg('trash')}Delete folder</button></div>` : ''}
+    ${S.folders.map(x => `<button class="${f === x.id ? 'on' : ''}" data-act="folder" data-id="${x.id}" role="tab" aria-selected="${f === x.id}"${x.project ? ' title="This project’s own folder"' : x.open ? ' title="Open to project leads"' : ''}>${svg(x.project ? 'projects' : 'documents')}${esc(x.name)}${!S.lead && x.open ? ' <small class="openmark">leads</small>' : ''} <span>${x.files.length}</span></button>`).join('')}</div>
+  ${cur && !S.lead ? `<div class="bar foldbar"><p class="note">${curProj ? `${esc(curProj.name)}’s own folder. Its lead can open it and add files.` : cur.open ? 'Project leads can open this folder (but not change it).' : 'Only the hub’s leadership can open this folder.'}</p><span class="grow"></span>
+    ${curProj ? '' : `<button class="btn ghost sm" data-act="folderOpen" data-id="${f}">${svg(cur.open ? 'x' : 'check')}${cur.open ? 'Close to project leads' : 'Open to project leads'}</button>`}
+    <button class="btn ghost sm" data-act="folderRename" data-id="${f}">${svg('edit')}Rename folder</button>${curProj ? '' : `<button class="btn ghost sm danger" data-act="folderDelete" data-id="${f}">${svg('trash')}Delete folder</button>`}</div>`
+    : cur && S.lead && !myFolder(cur) ? '<p class="note foldbar">You can open the files in this folder. Only the hub’s leadership can change it.</p>' : ''}
   <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Added</th><th><span class="mute">Actions</span></th></tr></thead><tbody>
   ${list.map(x => `<tr><td><span class="who"><span class="ftype">${esc(x.name.split('.').pop().slice(0, 4))}</span><button class="linkbtn" data-act="openFile" data-id="${x.id}" title="Open"><b>${esc(x.name)}</b></button></span></td><td>${esc(x.folder.name)}</td><td>${size(x.size)}</td><td>${fmt(x.date)}</td>
-    <td><span class="acts"><button class="icon" data-act="openFile" data-dl="1" data-id="${x.id}" aria-label="Download ${esc(x.name)}" title="Download">${svg('download')}</button><button class="icon" data-act="fileForm" data-id="${x.id}" aria-label="Rename or move ${esc(x.name)}" title="Rename or move">${svg('edit')}</button><button class="icon" data-act="delFile" data-f="${x.folder.id}" data-id="${x.id}" aria-label="Delete ${esc(x.name)}" title="Delete">${svg('trash')}</button></span></td></tr>`).join('') || `<tr><td colspan="5" class="empty">${f === 'all' ? 'No files yet. Use Upload files, or drop files here.' : 'This folder is empty. Drop files here to upload them.'}</td></tr>`}
+    <td><span class="acts"><button class="icon" data-act="openFile" data-dl="1" data-id="${x.id}" aria-label="Download ${esc(x.name)}" title="Download">${svg('download')}</button>${myFolder(x.folder) ? `<button class="icon" data-act="fileForm" data-id="${x.id}" aria-label="Rename or move ${esc(x.name)}" title="Rename or move">${svg('edit')}</button><button class="icon" data-act="delFile" data-f="${x.folder.id}" data-id="${x.id}" aria-label="Delete ${esc(x.name)}" title="Delete">${svg('trash')}</button>` : ''}</span></td></tr>`).join('') || `<tr><td colspan="5" class="empty">${f === 'all' ? 'No files yet. Use Upload files, or drop files here.' : 'This folder is empty. Drop files here to upload them.'}</td></tr>`}
   </tbody></table></div>
   <p class="note" style="margin-top:12px">Files up to 50 MB each. Only your hub can open them; links to a file work for a few minutes, so share the file itself rather than the link.</p>`;
 };
@@ -764,7 +797,7 @@ function projectForm(id) {
   const ms = S.members.filter(m => m.status !== 'Alumni' || p.team.includes(m.id));
   open(id ? 'Edit project' : 'New project', `<div class="fields">
     <label class="full">Project name<input id="pf-name" name="name" value="${esc(p.name)}" required></label>
-    <label>Lead<select id="pf-lead" name="lead">${opts(ms.map(m => [m.id, m.name]), p.lead)}</select></label>
+    ${S.lead ? `<label>Lead<input value="${esc(name(p.lead))}" disabled><input type="hidden" name="lead" value="${esc(p.lead)}"></label>` : `<label>Lead<select id="pf-lead" name="lead">${opts(ms.map(m => [m.id, m.name]), p.lead)}</select></label>`}
     <label>Due date<input id="pf-due" name="due" type="date" value="${esc(p.due)}"></label>
     <label class="full">Description<textarea id="pf-desc" name="desc">${esc(p.desc)}</textarea></label></div>
     <div><b style="font-size:14px">Team</b><div class="checks">${ms.map(m => `<label><input type="checkbox" name="team" value="${m.id}"${p.team.includes(m.id) ? ' checked' : ''}>${esc(m.name)}</label>`).join('')}</div></div>
@@ -776,11 +809,24 @@ function projectForm(id) {
       let pr = proj(id);
       if (pr) Object.assign(pr, d);
       else { pr = { id: uid(), status: 'Planning', tasks: [], history: [{ date: today(), to: 'Planning' }], ...d }; S.projects.push(pr); location.hash = 'project-' + pr.id; }
-      save(() => db.saveProject(pr, H()));
+      // A new project gets its own folder in the database, so fetch the folders again afterwards
+      save(async () => { await db.saveProject(pr, H()); if (!id) S.folders = await db.loadFolders(H()); });
       if (fd.has('notify') && added.length) sendEmails(added, `You’ve been added to ${d.name}`, projectEmail(pr));
     } });
 }
 // Emails go out from the hub's own Gmail, through the server-side function
+function leadInviteText(p, m) {
+  return `Hi ${m.name.split(' ')[0]},
+
+${S.hub.name} has made you the lead of “${p.name}” on Hubkeeper, where the hub keeps its projects, calendar and documents.
+
+To get started, open ${location.origin}/#lead and create your account with this email address (${m.email}), or choose Continue with Google if it’s a Google account.
+
+You’ll be able to update ${p.name}’s tasks and team, schedule its meetings, and add files to its folder. Your access lasts while you lead an active project.
+
+${S.hub.name}`;
+}
+
 /* ---------- File uploads ---------- */
 const MAX_UPLOAD = 50 * 1024 * 1024;
 // Each file: ask the server for a one-time upload link, send the file straight to storage, then confirm
@@ -884,7 +930,7 @@ function eventForm(id, preset = {}) {
     ${S.hub.google ? `<label class="check full"><input type="checkbox" id="ef-gmeet" name="gmeet"${!e.meet || isMeet(e.meet) ? ' checked' : ''}><span>Add a Google Meet video call<br><small class="mute">${isMeet(e.meet) ? 'Keeps the existing Meet link.' : 'Google creates the link and puts it in the invite.'}</small></span></label>` : ''}
     <label class="full">${S.hub.google ? 'Or another video call link' : 'Video call link'} (optional)<input id="ef-meet" name="meet" value="${esc(isMeet(e.meet) && S.hub.google ? '' : e.meet)}" maxlength="300" placeholder="e.g. a Zoom link"></label>
     <label class="full">Location (optional)<input id="ef-loc" name="location" value="${esc(e.location)}" placeholder="Address or room, for in-person events"></label>
-    <label class="full">Linked project<select id="ef-proj" name="project">${opts([['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project)}</select></label></div>
+    <label class="full">Linked project<select id="ef-proj" name="project"${S.lead ? ' required' : ''}>${opts(S.lead ? S.projects.filter(mine).map(p => [p.id, p.name]) : [['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project || (S.lead ? S.lead.projects[0] : ''))}</select></label></div>
     <div><div class="pickhead"><b>Invite members</b><span class="grow"></span>
         <button type="button" class="btn ghost sm" data-act="checkAll" data-v="all">Invite all</button>
         <button type="button" class="btn ghost sm" data-act="checkAll" data-v="active">Active only</button>
@@ -896,7 +942,7 @@ function eventForm(id, preset = {}) {
       <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? ' The tags show this event’s time where each hub is.' : ' No other hubs yet.'}</p></details>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
-    <p class="note">${S.hub.google ? `Google Calendar (${esc(S.hub.google)}) emails the invites, and updates guests when you change or delete the event. Past events aren’t sent.` : 'Invites aren’t emailed: <a href="#account" data-close>connect Google</a> on the Account page to send them.'}</p>`,
+    <p class="note">${S.hub.google ? `Google Calendar (${esc(S.hub.google)}) emails the invites, and updates guests when you change or delete the event. Past events aren’t sent.` : S.lead ? 'Invites aren’t emailed until the hub’s leadership connects Google.' : 'Invites aren’t emailed: <a href="#account" data-close>connect Google</a> on the Account page to send them.'}</p>`,
     { ok: id ? 'Save changes' : 'Create event', cb: fd => {
       const d = Object.fromEntries(fd); d.guests = fd.getAll('guests'); d.hubs = fd.getAll('hubs'); d.meet = d.meet.trim(); d.gmeet = fd.has('gmeet');
       if (d.gmeet) d.meet = isMeet(evt(id)?.meet) ? evt(id).meet : ''; // Google adds or keeps the Meet link
@@ -966,15 +1012,15 @@ function viewEvent(id) {
     ${e.extra && isPast ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
     ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}</dl>
     ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
-      <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1" aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
-      <p class="note">To add a walk-in, click their · box on the Attendance page.</p></div>`
+      <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1"${myEvent(e) ? '' : ' disabled'} aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
+      ${S.lead ? '' : '<p class="note">To add a walk-in, click their · box on the Attendance page.</p>'}</div>`
     : `<div><b>Replies</b> <span class="mute">· ${S.hub.google ? (e.gid ? 'from Google Calendar' : 'not in Google Calendar') : 'shown once Google is connected'}</span>
       <div class="tally" style="margin:8px 0">${groups.map(g => pill(`${t[g]} ${RESP[g][0].toLowerCase()}`, RESP[g][1])).join('')}</div>
       ${goingFrom(e)}
       <ul class="guests">${e.guests.map(g => `<li>${av(g)}<span>${esc(name(g))}${mem(g)?.location ? `<br><small class="mute">${esc(mem(g).location)}</small>` : ''}</span>${pill(RESP[e.resp[g] || 'none'][0], RESP[e.resp[g] || 'none'][1])}</li>`).join('')}</ul></div>`}
     ${!isPast && guestEmails(e).length ? `<div><b>Other guests</b><ul class="guests">${guestEmails(e).map(x => { const r = RESP[e.xresp?.[x] || 'none']; return `<li><span class="av">${esc(x[0].toUpperCase())}</span><span>${esc(x)}</span>${pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}
     ${e.hubs?.length ? `<div><b>Hubs invited</b><ul class="guests">${e.hubs.map(h => { const r = RESP[e.hresp?.[h] || 'none']; return `<li><span class="av">${esc(ini(hubName(h)))}</span><span>${esc(hubName(h))}${(() => { const t = theirTime(e.date, e.start, e.end, hubTz(h), S.hubDirectory.find(x => x.id === h)?.city); return t ? ` <small class="tztag">${esc(t)}</small>` : ''; })()}</span>${isPast ? '' : pill(r[0], r[1])}</li>`; }).join('')}</ul></div>` : ''}`,
-    { ok: '', left: `<button type="button" class="btn ghost" data-act="editEvent" data-id="${id}">Edit</button><button type="button" class="btn ghost danger" data-act="delEvent" data-id="${id}">${svg('trash')}Delete</button>` });
+    { ok: '', left: myEvent(e) ? `<button type="button" class="btn ghost" data-act="editEvent" data-id="${id}">Edit</button><button type="button" class="btn ghost danger" data-act="delEvent" data-id="${id}">${svg('trash')}Delete</button>` : '' });
 }
 
 /* ---------- Import from a spreadsheet (members or projects) ---------- */
@@ -1270,6 +1316,24 @@ const A = {
   boxReset: () => { S.hub.home = [...DEFAULT_HOME]; saveHub({ home: S.hub.home }); render(); },
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
+  folderOpen: d => {
+    const fo = S.folders.find(x => x.id === d.id); fo.open = !fo.open; render();
+    save(() => db.setFolderOpen(fo.id, fo.open), fo.open ? `Project leads can now open “${fo.name}”` : `“${fo.name}” is closed to project leads`);
+  },
+  leadInvite: d => {
+    const p = proj(d.id), m = mem(p.lead);
+    if (!m) return;
+    if (!m.email) return toast(`Add an email address to ${m.name}’s profile first: they sign in with it.`);
+    const text = leadInviteText(p, m);
+    open(`Invite ${esc(m.name)} to Hubkeeper`, `<p>As the lead of <b>${esc(p.name)}</b>, ${esc(m.name)} can sign in with <b>${esc(m.email)}</b>. They’ll see all of the hub’s projects and the calendar, and can update ${esc(p.name)}, schedule its meetings and add files to its folder (plus open any folders you open to project leads).</p>
+      <p>They won’t see members’ details (other than names and emails), attendance, messages or the Account page. Their access ends when they stop leading an active project.</p>
+      ${S.hub.google ? `<p class="note">The invite is emailed from ${esc(S.hub.google)}:</p>` : '<p class="note">Copy this and send it to them. (With Google connected on the Account page, Hubkeeper emails it for you.)</p>'}
+      <textarea readonly rows="9" style="width:100%">${esc(text)}</textarea>`,
+      { ok: S.hub.google ? 'Send invite' : 'Done', cb: () => {
+        if (S.hub.google) db.google('email', { to: [m.id], subject: `You’re invited to Hubkeeper as lead of ${p.name}`, text })
+          .then(r => toast(r.sent ? `Invite sent to ${m.email}` : 'The invite couldn’t be sent.')).catch(err => toast(err.message));
+      } });
+  },
   folderRename: d => {
     const fo = S.folders.find(x => x.id === d.id);
     open('Rename folder', `<label>Folder name<input id="fo-rename" name="name" value="${esc(fo.name)}" maxlength="100" required></label>`,
@@ -1286,8 +1350,9 @@ const A = {
   folderForm: () => open('New folder', `<label>Folder name<input id="fo-name" name="name" required></label>`, { ok: 'Create', cb: fd => { const f = { id: uid(), name: fd.get('name').trim(), files: [] }; S.folders.push(f); S.ui.folder = f.id; save(() => db.createFolder(f, H(), S.folders.length)); } }),
   delFile: d => { const f = S.folders.find(x => x.id === d.f); const file = f.files.find(x => x.id === d.id); confirmBox('Delete file?', `“${esc(file.name)}” will be deleted for everyone in the hub.`, 'Delete', () => { save(() => db.files('delete', { fileId: d.id }), 'File deleted'); f.files = f.files.filter(x => x.id !== d.id); render(); }); },
   uploadForm: () => {
-    const cur = S.folders.some(x => x.id === S.ui.folder) ? S.ui.folder : S.folders[0]?.id;
-    open('Upload files', `<label>Folder<select name="folder" id="up-folder">${opts(S.folders.map(x => [x.id, x.name]), cur)}</select></label>
+    const can = S.folders.filter(myFolder), cur = can.some(x => x.id === S.ui.folder) ? S.ui.folder : can[0]?.id;
+    if (!can.length) return toast(S.lead ? 'You can add files to your project’s folder.' : 'Create a folder first.');
+    open('Upload files', `<label>Folder<select name="folder" id="up-folder">${opts(can.map(x => [x.id, x.name]), cur)}</select></label>
       <label class="drop" for="up-files">${svg('upload')}<span><b>Choose files</b> or drop them here</span><small class="mute" id="up-chosen">Up to 50 MB each</small></label>
       <input type="file" id="up-files" name="files" multiple hidden data-change="upChosen">`,
       { ok: 'Upload', cb: fd => { const list = fd.getAll('files').filter(f => f.size || f.name); if (!list.length) { toast('Choose at least one file.'); return false; } uploadFiles(list, fd.get('folder')); } });
@@ -1302,7 +1367,7 @@ const A = {
   fileForm: d => {
     const file = S.folders.flatMap(f => f.files).find(x => x.id === d.id), from = S.folders.find(f => f.files.includes(file));
     open('Rename or move', `<label>Name<input name="name" id="ff-name" value="${esc(file.name)}" maxlength="255" required></label>
-      <label>Folder<select name="folder" id="ff-folder">${opts(S.folders.map(x => [x.id, x.name]), from.id)}</select></label>`,
+      <label>Folder<select name="folder" id="ff-folder">${opts(S.folders.filter(myFolder).map(x => [x.id, x.name]), from.id)}</select></label>`,
       { ok: 'Save', cb: fd => {
         const name = fd.get('name').trim(), to = S.folders.find(f => f.id === fd.get('folder'));
         if (!name) return false;
@@ -1358,6 +1423,14 @@ const FORMS = {
     if (error) return authError('#regerr', error);
     if (data.session) return boot();
     open('Confirm the hub email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, then sign in. Your request is sent when you first sign in.</p>`, { ok: '' });
+  },
+  leadSignup: async fd => {
+    localStorage.removeItem('hk.pendingHub'); // not registering a hub
+    const email = fd.get('email').trim(), password = fd.get('password');
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } });
+    if (error) return authError('#leaderr', error);
+    if (data.session) return boot();
+    open('Confirm your email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, and your hub’s projects will open.</p>`, { ok: '' });
   },
   newpass: async fd => {
     const { error } = await db.sb.auth.updateUser({ password: fd.get('password') });
@@ -1461,8 +1534,18 @@ async function boot() {
         }
         catch (err) { localStorage.setItem('hk.pendingHub', JSON.stringify(p)); setTimeout(() => authError('#regerr', err.message.includes('hubs_name_unique') ? 'A hub with that name is already registered.' : err), 50); }
       }
-      S.declined = me.hub?.status === 'declined';
-      S.phase = 'nohub';
+      // Not a hub account: maybe a project lead (decided by the database from their email)
+      const lead = me.hub ? null : await db.leadInfo().catch(() => null);
+      if (lead?.hub_id) {
+        Object.assign(S, await db.loadHub(await db.leadHub(lead.hub_id), { lead: true }));
+        S.lead = { memberId: lead.member_id, projects: lead.projects.map(String) };
+        S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
+        S.phase = 'in';
+      } else if (lead?.inactive) S.phase = 'leadoff';
+      else {
+        S.declined = me.hub?.status === 'declined';
+        S.phase = 'nohub';
+      }
     } else if (me.hub.status === 'pending') { S.phase = 'pending'; S.hub.name = me.hub.name; }
     else {
       const moved = await db.ageOutMine();
@@ -1482,7 +1565,7 @@ async function boot() {
       if (S.admin) Object.assign(S, await db.loadAdmin());
       if (!S.convs.some(c => c.id === S.ui.conv)) S.ui.conv = S.convs[0]?.id || '';
       syncReplies(true);
-      live ??= db.onNewMessage(() => refreshConvs().then(render).catch(console.error));
+      if (!S.lead) live ??= db.onNewMessage(() => refreshConvs().then(render).catch(console.error));
     }
   } catch (err) {
     console.error(err);

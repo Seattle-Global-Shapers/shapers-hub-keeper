@@ -36,7 +36,8 @@ class Problem extends Error { constructor(msg: string, public status = 400) { su
 const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) throw error; return data; };
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
 
-type Hub = { id: string };
+// A hub account, or a project lead (who can open some folders and add files only to their projects' folders)
+type Hub = { id: string; lead?: { read: string[]; write: string[] } };
 type FileRow = { id: string; hub_id: string; folder_id: string; name: string; size: number; storage_key: string; content_type: string; uploaded: boolean; created_at: string };
 
 // A link that works for a few minutes, signed with the storage keys
@@ -48,9 +49,10 @@ async function signed(method: string, key: string, seconds: number, query: Recor
 }
 const removeObject = (key: string) => r2.fetch(objectUrl(key), { method: 'DELETE' });
 
-async function ownFile(hub: Hub, id: string): Promise<FileRow> {
+async function ownFile(hub: Hub, id: string, write = true): Promise<FileRow> {
   const f = must(await db.from('files').select('*').eq('id', id).eq('hub_id', hub.id).maybeSingle()) as FileRow | null;
   if (!f || !f.storage_key?.startsWith(hub.id + '/')) throw new Problem('That file wasn’t found.', 404);
+  if (hub.lead && !(write ? hub.lead.write : hub.lead.read).includes(f.folder_id)) throw new Problem(write ? 'Project leads can only change files in their project’s folder.' : 'That file wasn’t found.', write ? 403 : 404);
   return f;
 }
 
@@ -68,6 +70,7 @@ async function startUpload(hub: Hub, folderId: string, name: string, size: numbe
   if (size > MAX_FILE) throw new Problem(`“${name}” is ${mb(size)}. Files can be up to ${mb(MAX_FILE)}.`);
   const folder = must(await db.from('folders').select('id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle());
   if (!folder) throw new Problem('That folder wasn’t found.', 404);
+  if (hub.lead && !hub.lead.write.includes(folderId)) throw new Problem('Project leads can only add files to their project’s folder.', 403);
   await clearUnfinished(hub);
   const used = (must(await db.from('files').select('size').eq('hub_id', hub.id)) as { size: number }[]).reduce((a, f) => a + Number(f.size), 0);
   if (used + size > QUOTA) throw new Problem(`Your hub has used ${mb(used)} of its ${mb(QUOTA)}. Delete some files to make room.`, 413);
@@ -90,7 +93,7 @@ async function finishUpload(hub: Hub, id: string) {
 }
 
 async function openFile(hub: Hub, id: string, download: boolean) {
-  const f = await ownFile(hub, id);
+  const f = await ownFile(hub, id, false);
   if (!f.uploaded) throw new Problem('That file is still uploading.', 409);
   // A plain-letters copy of the name for old browsers, and the exact name encoded as the standard asks (RFC 5987)
   const ascii = f.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2010-\u2015]/g, '-').replace(/[^\x20-\x7e]|["\\%]/g, '_');
@@ -111,8 +114,10 @@ async function deleteFile(hub: Hub, id: string) {
 
 // A folder and everything in it. Stored files go first, so nothing is left behind in storage.
 async function deleteFolder(hub: Hub, folderId: string) {
-  const folder = must(await db.from('folders').select('id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle());
+  if (hub.lead) throw new Problem('Only the hub’s leadership can delete folders.', 403);
+  const folder = must(await db.from('folders').select('id, project_id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle()) as { id: string; project_id: string | null } | null;
   if (!folder) throw new Problem('That folder wasn’t found.', 404);
+  if (folder.project_id) throw new Problem('This is a project’s own folder, so it stays while the project exists. Delete the project first, or keep the folder.', 409);
   const files = must(await db.from('files').select('id, storage_key').eq('folder_id', folderId).eq('hub_id', hub.id)) as FileRow[];
   for (const f of files) {
     if (!f.storage_key?.startsWith(hub.id + '/')) continue;
@@ -129,8 +134,13 @@ async function callerHub(req: Request): Promise<Hub> {
   const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
   if (error || !data?.user) throw new Problem('Please sign in again.', 401);
   const hub = must(await db.from('hubs').select('id').eq('user_id', data.user.id).eq('status', 'approved').maybeSingle()) as Hub | null;
-  if (!hub) throw new Problem('Only approved hubs can store files.', 403);
-  return hub;
+  if (hub) return hub;
+  // Not a hub account: maybe a project lead. Ask the database as them, so its own rules decide.
+  const asUser = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY') || serverKey(), { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
+  const info = must(await asUser.rpc('lead_info')) as { hub_id?: string } | null;
+  if (!info?.hub_id) throw new Problem('Only approved hubs and project leads can store files.', 403);
+  const [write, read] = await Promise.all([true, false].map(w => asUser.rpc('lead_folder_ids', { p_write: w }).then(must))) as string[][];
+  return { id: info.hub_id, lead: { write: write.map(String), read: read.map(String) } };
 }
 
 Deno.serve(async req => {

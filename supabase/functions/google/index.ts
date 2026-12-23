@@ -37,7 +37,8 @@ const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body)
 class Problem extends Error { constructor(msg: string, public status = 400) { super(msg); } }
 const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) throw error; return data; };
 
-type Hub = { id: string; name: string; email: string; notify: Record<string, boolean> };
+// A hub account, or a project lead acting for their hub (only for their own projects)
+type Hub = { id: string; name: string; email: string; notify: Record<string, boolean>; lead?: { memberId: string; projects: string[] } };
 type Link = { hub_id: string; google_email: string; refresh_token: string; timezone: string };
 
 /* ---------- Google sign-in keys ---------- */
@@ -278,8 +279,27 @@ async function callerHub(req: Request): Promise<Hub> {
   const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
   if (error || !data?.user) throw new Problem('Please sign in again.', 401);
   const hub = must(await db.from('hubs').select('id, name, email, notify').eq('user_id', data.user.id).eq('status', 'approved').maybeSingle()) as Hub | null;
-  if (!hub) throw new Problem('Only approved hubs can connect Google.', 403);
-  return hub;
+  if (hub) return hub;
+  // Not a hub account: maybe a project lead. Ask the database as them, so its own rules decide.
+  const asUser = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY') || serverKey(), { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
+  const info = must(await asUser.rpc('lead_info')) as { hub_id?: string; member_id: string; projects: string[] } | null;
+  if (!info?.hub_id) throw new Problem('Only approved hubs and project leads can use Google.', 403);
+  const leadHub = must(await db.from('hubs').select('id, name, email, notify').eq('id', info.hub_id).single()) as Hub;
+  return { ...leadHub, lead: { memberId: info.member_id, projects: info.projects.map(String) } };
+}
+
+// Leads only act on their own projects' meetings
+async function leadMayChange(hub: Hub, eventId: string) {
+  if (!hub.lead) return;
+  const e = must(await db.from('events').select('project_id').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as { project_id: string | null } | null;
+  if (!e || !hub.lead.projects.includes(String(e.project_id))) throw new Problem('Project leads can only change their own project’s meetings.', 403);
+}
+// Leads email only their own projects' teams (and themselves)
+async function leadRecipients(hub: Hub, ids: string[]) {
+  if (!hub.lead || !Array.isArray(ids)) return ids;
+  const team = must(await db.from('project_team').select('member_id').eq('hub_id', hub.id).in('project_id', hub.lead.projects)) as { member_id: string }[];
+  const ok = new Set([hub.lead.memberId, ...team.map(t => t.member_id)]);
+  return ids.filter(id => ok.has(String(id)));
 }
 
 Deno.serve(async req => {
@@ -293,13 +313,18 @@ Deno.serve(async req => {
       return reply(await reminders());
     }
     const hub = await callerHub(req);
+    if (hub.lead && ['connect', 'disconnect'].includes(body.action)) throw new Problem('Only the hub’s leadership can connect or disconnect Google.', 403);
+    if (hub.lead && ['event', 'deleteEvent'].includes(body.action)) await leadMayChange(hub, String(body.eventId));
+    // A lead emails only their project teams; anyone else asked for is counted as skipped
+    let leftOut = 0;
+    if (hub.lead && body.action === 'email') { const all = Array.isArray(body.to) ? body.to.length : 0; body.to = await leadRecipients(hub, body.to); leftOut = all - body.to.length; }
     switch (body.action) {
       case 'connect': return reply(await connect(hub, String(body.code || ''), String(body.timezone || '')));
       case 'disconnect': return reply(await disconnect(hub));
       case 'event': return reply(await saveEvent(hub, String(body.eventId), Boolean(body.meet)));
       case 'deleteEvent': return reply(await deleteEvent(hub, String(body.eventId)));
       case 'replies': return reply(await syncReplies(hub));
-      case 'email': return reply(await sendEmail(hub, body.to, String(body.subject || ''), String(body.text || '')));
+      case 'email': { const r = await sendEmail(hub, body.to, String(body.subject || ''), String(body.text || '')); return reply({ ...r, skipped: r.skipped + leftOut }); }
       default: throw new Problem('Unknown request.');
     }
   } catch (err) {
