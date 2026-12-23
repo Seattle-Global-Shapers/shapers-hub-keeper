@@ -25,6 +25,9 @@ Each hub's leadership team signs in with the hub's shared account and can:
 - **Messages**: private conversations between hubs, plus an "All hubs" announcements channel
   that only global admins can post in. New messages arrive live, and a conversation shows the
   other hub's local time.
+- **Home**: a greeting by the hub's local time, an optional cover photo (uploaded on Account,
+  resized in the browser), the local time and weather (from Open-Meteo, free, no key), and a world
+  map of hubs. The sidebar shows the hub's country flag (flag-icons, MIT).
 - **Light and dark mode**: the sun/moon button at the top switches between them on that device
   (until it's pressed, Hubkeeper follows the device's own setting).
 - **Account**: hub details, logo, colour themes, time zone, the Google connection, email notification

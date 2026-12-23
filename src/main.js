@@ -2,6 +2,7 @@
 // Each change updates S, re-renders straight away, and is saved to the database in the background.
 import * as db from './db.js';
 import COUNTRIES from './countries.js';
+import { flag, locate, weather, worldReady, loadWorld, worldMap } from './visuals.js';
 {
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,6 +71,7 @@ const ICONS = {
   download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
@@ -84,7 +86,7 @@ const opts = (list, sel) => list.map(o => { const [v, l] = Array.isArray(o) ? o 
 const pill = (text, cls) => `<span class="pill ${cls}">${esc(text)}</span>`;
 
 let S;
-const DEFAULT_HOME = ['upcoming', 'members', 'attendance', 'projects', 'tasks', 'docs', 'messages'];
+const DEFAULT_HOME = ['upcoming', 'members', 'attendance', 'projects', 'tasks', 'docs', 'messages', 'map'];
 const blankHub = () => ({ id: null, name: 'Hubkeeper', city: '', country: '', region: '', email: '', website: '', about: '', logo: '', theme: { ...THEMES[0] }, home: [...DEFAULT_HOME], memberCols: ['status', 'age', 'attendance', 'projects', 'toplink'] });
 // phase: loading | out (signed out) | nohub (signed in, no hub yet) | pending | recovery (setting a new password) | in
 const fresh = () => ({
@@ -177,6 +179,53 @@ function hubTimes() {
   document.querySelectorAll('.hubtz').forEach(el => { const t = theirTime(date, start, end, el.dataset.tz, el.dataset.place); el.textContent = t; el.hidden = !t; });
 }
 
+/* ---------- Home: greeting, cover photo, weather ---------- */
+const hourThere = () => { try { return +new Intl.DateTimeFormat('en-US', { timeZone: myTz() || undefined, hour: 'numeric', hourCycle: 'h23' }).format(new Date()) % 24; } catch { return new Date().getHours(); } };
+const greeting = () => { const h = hourThere(); return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'; };
+// Only a photo saved by Hubkeeper itself is used as a background
+const coverUrl = c => /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(c || '') ? c : '';
+// Resize a photo in the browser to at most 1800×1200, as a JPEG small enough to save
+function shrinkPhoto(file) {
+  return new Promise((ok, no) => {
+    const src = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(src); no(new Error('unreadable')); };
+    img.onload = () => {
+      const k = Math.min(1, 1800 / img.naturalWidth, 1200 / img.naturalHeight), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(src);
+      let q = 0.85, url = c.toDataURL('image/jpeg', q);
+      while (url.length > 1300000 && q > 0.4) { q -= 0.1; url = c.toDataURL('image/jpeg', q); }
+      url.length > 1300000 ? no(new Error('too big')) : ok(url);
+    };
+    img.src = src;
+  });
+}
+// Look up where the hub is from its city (once, and again when the city changes)
+let placing = false;
+function placeHub() {
+  if (placing || !H() || !S.hub.city || S.hub.lat != null) return;
+  placing = true;
+  locate(S.hub.city, S.hub.country).then(p => {
+    if (!p) return;
+    Object.assign(S.hub, p); S.wx = null;
+    db.saveHub(H(), p).catch(() => {}); // quietly, like the time zone
+    if (!dlg.open) render();
+  }).catch(err => console.warn('Location lookup:', err.message)).finally(() => { placing = false; });
+}
+// "☀ Seattle · 4:12 pm · 45°F, light rain · sunset 4:21 pm"
+function wxLine() {
+  const h = S.hub; if (!h.city) return '';
+  const key = `${h.lat},${h.lon}`, w = S.wx?.key === key ? S.wx : null;
+  if (h.lat != null && (!w || (!w.busy && Date.now() - w.at > 20 * 60000))) {
+    S.wx = { key, busy: true, at: Date.now(), data: w?.data };
+    weather(h.lat, h.lon, h.country).then(data => { S.wx = { key, at: Date.now(), data }; })
+      .catch(() => { S.wx = { key, at: Date.now(), data: null }; })
+      .finally(() => { if (S.ui.route === 'home' && !dlg.open) render(); });
+  }
+  const hr = hourThere(), d = w?.data;
+  return `<p class="wx">${svg(hr >= 6 && hr < 18 ? 'sun' : 'moon')}<span>${esc(h.city)} · ${esc(clockIn(new Date(), myTz() || undefined))}${d ? ` · ${esc(d.temp)}, ${esc(d.sky)}${d.next ? ` · ${d.next[0]} ${time12(d.next[1].slice(11, 16))}` : ''}` : ''}</span>${d ? '<a class="wxcredit" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather: Open-Meteo</a>' : ''}</p>`;
+}
+
 /* ---------- Lookups ---------- */
 const mem = id => S.members.find(m => m.id === id);
 const proj = id => S.projects.find(p => p.id === id);
@@ -262,7 +311,7 @@ function side() {
   const r = S.ui.route.split('-')[0];
   const active = k => r === k || (k === 'members' && r === 'member') || (k === 'projects' && r === 'project');
   const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
-  return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)}</b><small>${esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
+  return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)} ${flag(S.hub.country)}</b><small>${esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
   <nav>${(H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
   <div class="grow"></div>
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
@@ -392,6 +441,14 @@ VIEWS.reset = () => `<div class="auth"><form class="authcard" data-form="newpass
 
 // Each box on the home page. Hubs choose which to show and in what order (saved in hub.home).
 const BOXES = {
+  map: { title: 'Hubs around the world', icon: 'globe', href: 'messages', wide: true, body: () => {
+    if (!worldReady()) { loadWorld().then(() => { if (S.ui.route === 'home' && !dlg.open) render(); }).catch(err => console.warn('Map:', err.message)); return '<div class="mapwait"></div>'; }
+    const placed = S.hubDirectory.filter(h => h.lat != null && h.lon != null);
+    const dots = placed.map(h => ({ lat: h.lat, lon: h.lon, label: esc(`${h.name} · ${[h.city, h.country].filter(Boolean).join(', ')}${h.timezone ? ` · ${nowIn(h.timezone)} there` : ''}`) }));
+    if (S.hub.lat != null) dots.push({ me: true, lat: S.hub.lat, lon: S.hub.lon, label: esc(`${S.hub.name} (your hub)`) });
+    const n = S.hubDirectory.length + 1;
+    return `${worldMap(dots)}<p class="mute maptext">${n === 1 ? 'Yours is the first hub on Hubkeeper so far.' : `Your hub is one of ${n} on Hubkeeper. Point at a dot to see the hub and its local time.`}</p>`;
+  } },
   upcoming: { title: 'Coming up', icon: 'calendar', href: 'calendar', wide: true, body: () => {
     const up = upcoming();
     return up.slice(0, 4).map(e => { const t = tally(e); return `<div class="li">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)} · ${esc(where(e))}</small></span><span class="tally">${pill(t.yes + ' going', 'ok')}${t.none ? pill(t.none + ' no reply', 'gray') : ''}</span></div>`; }).join('') || '<p class="mute">Nothing scheduled.</p>';
@@ -431,7 +488,8 @@ VIEWS.home = () => {
         <button class="icon" data-act="boxMove" data-k="${k}" data-d="1" aria-label="Move ${b.title} later"${i < order.length - 1 ? '' : ' disabled'}>${svg('right')}</button>
         <button class="icon" data-act="boxRemove" data-k="${k}" aria-label="Remove ${b.title}">${svg('x')}</button></div>${b.body()}</div>`
       : `<a class="card${b.wide ? ' wide' : ''}" href="#${b.href}">${h}${b.body()}</a>`; };
-  return `<section class="hello">${logo(60)}<div class="grow"><h1>${esc(S.hub.name)}</h1><p class="mute">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · ${act} active members · ${upcoming().length} upcoming events</p></div>
+  const cover = coverUrl(S.hub.cover);
+  return `<section class="hello${cover ? ' hascover' : ''}"${cover ? ` style="--cover:url('${cover}')"` : ''}>${logo(60)}<div class="grow"><h1>${greeting()}, ${esc(S.hub.name)}</h1><p class="mute">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone: myTz() || undefined })} · ${act} active members · ${upcoming().length} upcoming events</p>${wxLine()}</div>
     ${ed ? `<button class="btn" data-act="editHome">${svg('check')}Done</button>` : `<button class="btn ghost" data-act="editHome">Customise</button>`}</section>
   ${ed ? `<div class="editbar"><p>Drag boxes to reorder them, or use the arrows. Remove the ones you don’t need.</p>
     ${hidden.length ? `<div class="chips"><span class="mute">Add a box:</span>${hidden.map(k => `<button class="btn ghost" data-act="boxAdd" data-k="${k}">${svg('plus')}${BOXES[k].title}</button>`).join('')}</div>` : ''}
@@ -628,6 +686,11 @@ VIEWS.account = () => {
       <label class="btn ghost" for="logoUp" style="font-size:16px">${svg('upload')}Upload logo</label><input type="file" id="logoUp" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden>
       ${h.logo ? `<button class="btn ghost danger" data-act="logoRemove">Remove</button>` : ''}</div>
       <p class="note" style="margin-top:10px">PNG, JPG or SVG, square works best, up to 1 MB.</p></section>
+    <section class="panel"><h2>Cover photo</h2>
+      ${coverUrl(h.cover) ? `<div class="coverprev" style="--cover:url('${coverUrl(h.cover)}')"></div>` : '<p class="note">A photo across the top of your Home page, such as your city’s skyline or your hub together.</p>'}
+      <div class="logobox" style="margin-top:12px"><label class="btn ghost" for="coverUp" style="font-size:16px">${svg('upload')}${h.cover ? 'Change photo' : 'Upload photo'}</label><input type="file" id="coverUp" accept="image/*" hidden>
+      ${h.cover ? `<button class="btn ghost danger" data-act="coverRemove">Remove</button>` : ''}</div>
+      <p class="note" style="margin-top:10px">Wide photos work best; it’s resized automatically. Only your hub sees it.</p></section>
   </div>
   <div class="stack-y">
     <section class="panel"><h2>Colour theme</h2>
@@ -1256,6 +1319,7 @@ const A = {
         return false;
       } });
   },
+  coverRemove: () => { S.hub.cover = ''; render(); saveHub({ cover: '' }).then(() => toast('Cover photo removed')); },
   mode: () => { localStorage.setItem('hk.mode', isDark() ? 'light' : 'dark'); applyMode(); render(); },
   preset: d => { S.hub.theme = { ...THEMES[+d.i] }; saveHub({ theme: S.hub.theme }); applyTheme(); render(); toast(`${THEMES[+d.i].name} theme applied`); },
   logoRemove: () => { S.hub.logo = ''; saveHub({ logo: '' }); render(); },
@@ -1291,7 +1355,11 @@ const FORMS = {
     toast('Password saved'); location.hash = 'home'; boot();
   },
   msg: (fd, f) => { const c = S.convs.find(x => x.id === f.dataset.id), text = fd.get('text').trim(); if (!text) return; const asAdmin = c.kind === 'channel'; c.msgs.push({ from: asAdmin ? 'Global admin' : S.hub.name, hub: H(), text, at: db.localStamp(Date.now()) }); save(() => db.sendMessage(c.id, text, H(), asAdmin)); render(); $('#msgtext')?.focus(); },
-  hub: fd => { const d = Object.fromEntries(fd); Object.assign(S.hub, d); render(); saveHub(d).then(() => toast('Hub details saved')); }
+  hub: fd => {
+    const d = Object.fromEntries(fd);
+    if (d.city !== S.hub.city || d.country !== S.hub.country) { d.lat = null; d.lon = null; S.wx = null; } // looked up again for the new place
+    Object.assign(S.hub, d); render(); saveHub(d).then(() => { toast('Hub details saved'); placeHub(); });
+  }
 };
 
 const CHANGES = {
@@ -1331,6 +1399,11 @@ document.addEventListener('change', e => {
   if (t.form === dform && $('#tk-prev')) taskPreview();
   if (t.name === 'hubs') { const n = dform.querySelectorAll('input[name=hubs]:checked').length; $('#hubcount').textContent = n ? n + ' selected' : 'None selected'; }
   if (t.id === 'impfile' && t.files[0]) readSheet(t.files[0]);
+  if (t.id === 'coverUp' && t.files[0]) {
+    toast('Preparing photo…');
+    shrinkPhoto(t.files[0]).then(url => { S.hub.cover = url; render(); saveHub({ cover: url }).then(() => toast('Cover photo updated')); })
+      .catch(() => toast('That photo couldn’t be opened. Try a JPG or PNG.'));
+  }
   if (t.id === 'logoUp' && t.files[0]) {
     const f = t.files[0];
     if (f.size > 1e6) { toast('That image is over 1 MB. Try a smaller one.'); return; }
@@ -1388,6 +1461,7 @@ async function boot() {
       S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
       S.phase = 'in';
       // Quietly, so a database without the time zone column yet doesn't stop the app
+      placeHub();
       if (!S.hub.timezone && BROWSER_TZ) { S.hub.timezone = BROWSER_TZ; db.saveHub(H(), { timezone: BROWSER_TZ }).catch(() => {}); }
       if (moved.length) setTimeout(() => toast(`${moved.join(', ')} turned ${AGE_LIMIT} and moved to Alumni automatically`), 300);
     }

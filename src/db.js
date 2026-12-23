@@ -34,10 +34,10 @@ export const registerHub = (name, city, country) => sb.rpc('register_hub', { p_n
 const hubOut = h => ({
   id: h.id, name: h.name, city: h.city, country: h.country, region: h.region, email: h.email,
   website: h.website, about: h.about, logo: h.logo, theme: h.theme, home: h.home_layout, memberCols: h.member_cols, status: h.status,
-  google: h.google_email || '', timezone: h.timezone || ''
+  google: h.google_email || '', timezone: h.timezone || '', cover: h.cover || '', lat: h.lat ?? null, lon: h.lon ?? null
 });
 export const saveHub = (id, patch) => {
-  const map = { name: 'name', city: 'city', country: 'country', region: 'region', website: 'website', about: 'about', logo: 'logo', theme: 'theme', home: 'home_layout', memberCols: 'member_cols', notif: 'notify', timezone: 'timezone' };
+  const map = { name: 'name', city: 'city', country: 'country', region: 'region', website: 'website', about: 'about', logo: 'logo', theme: 'theme', home: 'home_layout', memberCols: 'member_cols', notif: 'notify', timezone: 'timezone', cover: 'cover', lat: 'lat', lon: 'lon' };
   const row = {}; for (const [k, v] of Object.entries(patch)) if (map[k]) row[map[k]] = v;
   return sb.from('hubs').update(row).eq('id', id).then(must);
 };

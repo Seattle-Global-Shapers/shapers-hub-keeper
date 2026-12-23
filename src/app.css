@@ -347,3 +347,27 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .acts{display:inline-flex;gap:2px}
 .tztag{display:inline-block;font-size:12px;font-weight:600;color:var(--ink);background:color-mix(in srgb,var(--accent) 16%,var(--bg));border-radius:999px;padding:1px 8px;white-space:nowrap}
 .foldbar{margin:-4px 0 10px}
+
+/* Home: cover photo, weather, world map; sidebar flag */
+.hello.hascover{position:relative;min-height:210px;padding:28px;border-radius:16px;color:var(--side-ink);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--side) 90%,transparent),color-mix(in srgb,var(--side) 55%,transparent) 55%,color-mix(in srgb,var(--side) 5%,transparent)),var(--cover) center/cover no-repeat}
+.hello.hascover .mute,.hello.hascover .wx{color:color-mix(in srgb,var(--side-ink) 85%,transparent)}
+.hello.hascover h1{text-shadow:0 1px 12px color-mix(in srgb,var(--side) 60%,transparent)}
+.hello.hascover .btn.ghost{background:color-mix(in srgb,var(--side) 55%,transparent);color:var(--side-ink);border-color:color-mix(in srgb,var(--side-ink) 35%,transparent)}
+.hello.hascover .wxcredit{color:inherit}
+@media(max-width:640px){.hello.hascover{background:linear-gradient(0deg,color-mix(in srgb,var(--side) 92%,transparent),color-mix(in srgb,var(--side) 50%,transparent)),var(--cover) center/cover no-repeat}}
+.coverprev{height:120px;border-radius:12px;background:var(--cover) center/cover no-repeat;border:1px solid var(--line)}
+.wx{font-size:14px;color:var(--mute);margin-top:6px}
+.wx svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
+.wxcredit{font-size:11px;color:var(--mute);opacity:.75;margin-left:8px;white-space:nowrap}
+.brand .flag{display:inline-block;vertical-align:-1px;margin-left:4px;border-radius:2px;box-shadow:0 0 0 1px color-mix(in srgb,var(--side-ink) 20%,transparent)}
+.worldmap{display:block;width:100%;height:auto;max-height:260px}
+.worldmap .land{fill:color-mix(in srgb,var(--accent) 14%,var(--card));stroke:none}
+.worldmap .dot circle{fill:var(--accent)}
+.worldmap .dot .halo{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
+.worldmap .dot.me circle{fill:var(--ok)}
+.worldmap .dot.me .halo{fill:color-mix(in srgb,var(--ok) 25%,transparent);animation:pulse 2.4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes pulse{50%{transform:scale(1.35);opacity:.5}}
+@media(prefers-reduced-motion:reduce){.worldmap .dot.me .halo{animation:none}}
+.mapwait{aspect-ratio:720/284;max-height:260px;border-radius:8px;background:var(--pale)}
+.maptext{margin:8px 0 0;font-size:14px}
