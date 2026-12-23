@@ -1354,7 +1354,8 @@ async function boot() {
       // Past events without a register yet start with every guest marked absent (saved once someone changes a mark)
       S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
       S.phase = 'in';
-      if (!S.hub.timezone && BROWSER_TZ) { S.hub.timezone = BROWSER_TZ; saveHub({ timezone: BROWSER_TZ }); }
+      // Quietly, so a database without the time zone column yet doesn't stop the app
+      if (!S.hub.timezone && BROWSER_TZ) { S.hub.timezone = BROWSER_TZ; db.saveHub(H(), { timezone: BROWSER_TZ }).catch(() => {}); }
       if (moved.length) setTimeout(() => toast(`${moved.join(', ')} turned ${AGE_LIMIT} and moved to Alumni automatically`), 300);
     }
     // Global admins can always reach the admin page, even before their own hub is set up or approved
