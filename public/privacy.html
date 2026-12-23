@@ -83,8 +83,9 @@ services below that run Hubkeeper, or where the law requires it.</p>
 <h2>Where it’s stored</h2>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
-by Brevo, which receives only the hub’s email address and the message. Information is sent over
-encrypted connections.</p>
+by Brevo, which receives only the hub’s email address and the message. Files uploaded to Documents
+are stored privately with Cloudflare R2, and only the hub that uploaded them can open them.
+Information is sent over encrypted connections.</p>
 
 <h2>Keeping and deleting information</h2>
 <p>A hub can change or remove its members, projects, events and other records at any time. To close a

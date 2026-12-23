@@ -90,7 +90,7 @@ export async function loadHub(hub) {
     }),
     folders: folders.map(f => ({
       id: f.id, name: f.name,
-      files: files.filter(x => x.folder_id === f.id).map(x => ({ id: x.id, name: x.name, size: Number(x.size), date: x.created_at.slice(0, 10), key: x.storage_key }))
+      files: files.filter(x => x.folder_id === f.id && x.uploaded !== false).map(x => ({ id: x.id, name: x.name, size: Number(x.size), type: x.content_type || '', date: x.created_at.slice(0, 10) }))
     })),
     hubDirectory: dir,
     convs: await loadConversations(id, dir)
@@ -158,10 +158,13 @@ export async function saveEventPeople(e, hubId) {
   }))));
 }
 // Google Calendar and Gmail go through the server-side `google` function (supabase/functions/google)
-export async function google(action, args = {}) {
-  const { data, error } = await sb.functions.invoke('google', { body: { action, ...args } });
+export const google = (action, args) => callFunction('google', action, args, 'couldn’t reach Google');
+// File storage goes through the server-side `files` function (supabase/functions/files)
+export const files = (action, args) => callFunction('files', action, args, 'couldn’t reach file storage');
+async function callFunction(name, action, args = {}, fallback) {
+  const { data, error } = await sb.functions.invoke(name, { body: { action, ...args } });
   if (error) {
-    let msg = 'couldn’t reach Google';
+    let msg = fallback;
     try { msg = (await error.context.json()).error || msg; } catch { /* not a JSON reply */ }
     throw new Error(msg);
   }
@@ -179,7 +182,7 @@ export async function loadReplies(hubId) {
 export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
 
 export const createFolder = (f, hubId, position) => sb.from('folders').insert({ id: f.id, hub_id: hubId, name: f.name, position }).then(must);
-export const deleteFile = id => sb.from('files').delete().eq('id', id).then(must);
+export const updateFile = (id, name, folder) => sb.from('files').update({ name, folder_id: folder }).eq('id', id).then(must);
 
 export const startConversation = other => sb.rpc('start_conversation', { p_other: other }).then(must);
 export const sendMessage = (conv, body, hubId, asAdmin) => sb.from('messages').insert(

@@ -16,7 +16,9 @@ Each hub's leadership team signs in with the hub's shared account and can:
 - **Calendar**: month view and upcoming list, with other hubs invited to events. With the hub's
   Google account connected, events go into its Google Calendar with a Meet link, Google emails
   the invites and updates, and guests' replies show in Hubkeeper.
-- **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos).
+- **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos)
+  with file uploads (up to 50 MB each, dragged in or chosen), opening, downloading, renaming and
+  moving. Only the hub can open its files.
 - **Messages**: private conversations between hubs, plus an "All hubs" announcements channel
   that only global admins can post in. New messages arrive live.
 - **Account**: hub details, logo, colour themes, the Google connection, email notification
@@ -37,7 +39,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Daily move to Alumni at 30 | Working (database job at 03:15 UTC, and at each sign-in) |
 | Google Calendar invites, Meet links and guests' replies | Working once a hub connects Google (Account page) |
 | Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
-| File uploads (Cloudflare R2) | Next |
+| File uploads (Cloudflare R2) | Working once R2 is set up (see "File storage" below) |
 
 Until Google verifies the Calendar and Gmail permissions, connecting shows an "unverified app"
 warning that can be clicked through (see "Google Calendar and Gmail" below).
@@ -65,6 +67,7 @@ All on free tiers:
 | `src/countries.js` | The country list used in dropdowns |
 | `supabase/migrations/` | The database: tables, security rules and functions |
 | `supabase/functions/google/` | Google Calendar and Gmail, on each hub's behalf |
+| `supabase/functions/files/` | Uploading and opening Documents files in Cloudflare R2 |
 | `tests/rls.test.js` | Checks the database security rules |
 
 The clickable prototype with sample data is still on the `first-draft` branch.
@@ -170,6 +173,27 @@ email as the hub (`gmail.send`). It can't read the hub's inbox.
 
 To test locally without a real Google account, the function's Google addresses can be pointed at
 a stand-in with `GOOGLE_OAUTH_URL` and `GOOGLE_API_URL`.
+
+## File storage (Cloudflare R2)
+
+Documents files are stored in a private Cloudflare R2 bucket (10 GB free). The browser never gets
+the storage keys: the `files` function checks the hub, then hands out a link that works for one
+file for a few minutes. Each file's row records where it's stored (`storage`), so files can later
+move to each hub's own Google Drive.
+
+1. **Cloudflare > R2 Object Storage**: create a bucket called `hubkeeper-files` (location: Automatic).
+2. In the bucket's **Settings > CORS policy**, add:
+   ```json
+   [{ "AllowedOrigins": ["https://hubkeeper.org", "https://www.hubkeeper.org"],
+      "AllowedMethods": ["GET", "PUT"], "AllowedHeaders": ["content-type"], "MaxAgeSeconds": 3600 }]
+   ```
+3. **R2 > Manage API tokens > Create API token**: permission **Object Read & Write**, applied to
+   the `hubkeeper-files` bucket only. Keep the **Access Key ID** and **Secret Access Key** it shows.
+4. **Supabase > Edge Functions**: deploy `supabase/functions/files/index.ts` as a function named
+   `files`, with **Verify JWT** off. Add the secrets `R2_ACCOUNT_ID` (the Account ID on the R2
+   overview page), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` (`hubkeeper-files`).
+   Optional: `HUB_QUOTA_MB` for each hub's space (default 1000).
+5. Run `supabase/migrations/20261225000000_file_uploads.sql` in the SQL editor.
 
 ## Leadership handover
 

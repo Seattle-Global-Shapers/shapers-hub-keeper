@@ -338,3 +338,10 @@ table.mini th,table.mini td{padding:6px 10px;font-size:13px;white-space:nowrap}
 .authcard .gbtn+.or{margin-top:4px}
 .gsi{min-height:44px;display:flex;justify-content:center}
 .gsi>.btn{width:100%}
+
+/* File uploads */
+.drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 16px;border:2px dashed var(--line,#cfd5e3);border-radius:12px;text-align:center;cursor:pointer;font-weight:400}
+.drop:hover,.drop:focus-within{border-color:var(--accent)}
+.drop svg{width:28px;height:28px}
+body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
+.acts{display:inline-flex;gap:2px}

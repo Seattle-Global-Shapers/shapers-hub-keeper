@@ -67,6 +67,8 @@ const ICONS = {
   out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
@@ -496,14 +498,14 @@ VIEWS.documents = () => {
   const used = all.reduce((a, x) => a + x.size, 0);
   return `<div class="bar"><p class="mute">${all.length} files · ${size(used)} used</p><span class="grow"></span>
     <button class="btn ghost" data-act="folderForm">${svg('plus')}New folder</button>
-    <button class="btn" disabled title="Coming soon">${svg('upload')}Upload files</button></div>
+    <button class="btn" data-act="uploadForm"${S.folders.length ? '' : ' disabled title="Create a folder first"'}>${svg('upload')}Upload files</button></div>
   <div class="folders" role="tablist" aria-label="Folders"><button class="${f === 'all' ? 'on' : ''}" data-act="folder" data-id="all" role="tab" aria-selected="${f === 'all'}">All files <span>${all.length}</span></button>
     ${S.folders.map(x => `<button class="${f === x.id ? 'on' : ''}" data-act="folder" data-id="${x.id}" role="tab" aria-selected="${f === x.id}">${svg('documents')}${esc(x.name)} <span>${x.files.length}</span></button>`).join('')}</div>
   <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Added</th><th><span class="mute">Actions</span></th></tr></thead><tbody>
-  ${list.map(x => `<tr><td><span class="who"><span class="ftype">${esc(x.name.split('.').pop().slice(0, 4))}</span><b>${esc(x.name)}</b></span></td><td>${esc(x.folder.name)}</td><td>${size(x.size)}</td><td>${fmt(x.date)}</td>
-    <td><button class="icon" data-act="delFile" data-f="${x.folder.id}" data-id="${x.id}" aria-label="Delete ${esc(x.name)}">${svg('trash')}</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">This folder is empty.</td></tr>'}
+  ${list.map(x => `<tr><td><span class="who"><span class="ftype">${esc(x.name.split('.').pop().slice(0, 4))}</span><button class="linkbtn" data-act="openFile" data-id="${x.id}" title="Open"><b>${esc(x.name)}</b></button></span></td><td>${esc(x.folder.name)}</td><td>${size(x.size)}</td><td>${fmt(x.date)}</td>
+    <td><span class="acts"><button class="icon" data-act="openFile" data-dl="1" data-id="${x.id}" aria-label="Download ${esc(x.name)}" title="Download">${svg('download')}</button><button class="icon" data-act="fileForm" data-id="${x.id}" aria-label="Rename or move ${esc(x.name)}" title="Rename or move">${svg('edit')}</button><button class="icon" data-act="delFile" data-f="${x.folder.id}" data-id="${x.id}" aria-label="Delete ${esc(x.name)}" title="Delete">${svg('trash')}</button></span></td></tr>`).join('') || `<tr><td colspan="5" class="empty">${f === 'all' ? 'No files yet. Use Upload files, or drop files here.' : 'This folder is empty. Drop files here to upload them.'}</td></tr>`}
   </tbody></table></div>
-  <p class="note" style="margin-top:12px">File uploads arrive with the file storage update. Folders can be set up now.</p>`;
+  <p class="note" style="margin-top:12px">Files up to 50 MB each. Only your hub can open them; links to a file work for a few minutes, so share the file itself rather than the link.</p>`;
 };
 
 VIEWS.messages = () => {
@@ -624,6 +626,53 @@ function projectForm(id) {
     } });
 }
 // Emails go out from the hub's own Gmail, through the server-side function
+/* ---------- File uploads ---------- */
+const MAX_UPLOAD = 50 * 1024 * 1024;
+// Each file: ask the server for a one-time upload link, send the file straight to storage, then confirm
+async function uploadFiles(list, folderId) {
+  const folder = S.folders.find(f => f.id === folderId);
+  if (!folder) return toast('Choose a folder first.');
+  const ok = list.filter(f => f.size > 0 && f.size <= MAX_UPLOAD);
+  const failed = list.filter(f => !ok.includes(f)).map(f => `${f.name} (${f.size ? 'over 50 MB' : 'empty'})`);
+  let done = 0;
+  for (const [i, file] of ok.entries()) {
+    const label = ok.length > 1 ? `Uploading ${i + 1} of ${ok.length}: ${file.name}` : `Uploading ${file.name}`;
+    toast(label + '…');
+    try {
+      const { id, url } = await db.files('upload', { folderId: folder.id, name: file.name, size: file.size, type: file.type });
+      await putFile(url, file, pct => toast(`${label} · ${pct}%`));
+      const { file: row } = await db.files('done', { fileId: id });
+      folder.files.unshift({ id: row.id, name: row.name, size: row.size, type: row.type, date: row.date });
+      done++; if (!dlg.open) render();
+    } catch (err) { failed.push(`${file.name} (${err.message})`); }
+  }
+  toast(failed.length ? `${done ? `Uploaded ${done} to ${folder.name}. ` : ''}Not uploaded: ${failed.join('; ')}` : `Uploaded ${done === 1 ? ok[0].name : done + ' files'} to ${folder.name}`);
+}
+function putFile(url, file, progress) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    if (file.type) x.setRequestHeader('Content-Type', file.type);
+    x.upload.onprogress = e => { if (e.lengthComputable) progress(Math.round(e.loaded / e.total * 100)); };
+    x.onload = () => x.status < 300 ? ok() : no(new Error(`storage refused it (${x.status})`));
+    x.onerror = () => no(new Error('connection problem'));
+    x.send(file);
+  });
+}
+// Files dropped on the Documents page: straight into the open folder, or into the upload box
+const canDrop = e => S.auth && S.ui.route === 'documents' && S.folders.length && [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragover', e => { if (canDrop(e)) { e.preventDefault(); document.body.classList.add('dropping'); } });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', e => {
+  document.body.classList.remove('dropping');
+  if (!canDrop(e)) return;
+  e.preventDefault();
+  const list = [...e.dataTransfer.files]; if (!list.length) return;
+  if (!dlg.open && S.ui.folder !== 'all') return uploadFiles(list, S.ui.folder);
+  if (!$('#up-files')) A.uploadForm();
+  const input = $('#up-files'), dt = new DataTransfer(); list.forEach(f => dt.items.add(f)); input.files = dt.files; CHANGES.upChosen(input);
+});
+
 function sendEmails(ids, subject, text) {
   const people = ids.map(mem).filter(m => m?.email);
   const none = ids.length - people.length;
@@ -1059,7 +1108,32 @@ const A = {
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
   folderForm: () => open('New folder', `<label>Folder name<input id="fo-name" name="name" required></label>`, { ok: 'Create', cb: fd => { const f = { id: uid(), name: fd.get('name').trim(), files: [] }; S.folders.push(f); S.ui.folder = f.id; save(() => db.createFolder(f, H(), S.folders.length)); } }),
-  delFile: d => { const f = S.folders.find(x => x.id === d.f); const file = f.files.find(x => x.id === d.id); confirmBox('Delete file?', `“${esc(file.name)}” will be deleted for everyone in the hub.`, 'Delete', () => { save(() => db.deleteFile(d.id)); f.files = f.files.filter(x => x.id !== d.id); toast('File deleted'); }); },
+  delFile: d => { const f = S.folders.find(x => x.id === d.f); const file = f.files.find(x => x.id === d.id); confirmBox('Delete file?', `“${esc(file.name)}” will be deleted for everyone in the hub.`, 'Delete', () => { save(() => db.files('delete', { fileId: d.id }), 'File deleted'); f.files = f.files.filter(x => x.id !== d.id); render(); }); },
+  uploadForm: () => {
+    const cur = S.folders.some(x => x.id === S.ui.folder) ? S.ui.folder : S.folders[0]?.id;
+    open('Upload files', `<label>Folder<select name="folder" id="up-folder">${opts(S.folders.map(x => [x.id, x.name]), cur)}</select></label>
+      <label class="drop" for="up-files">${svg('upload')}<span><b>Choose files</b> or drop them here</span><small class="mute" id="up-chosen">Up to 50 MB each</small></label>
+      <input type="file" id="up-files" name="files" multiple hidden data-change="upChosen">`,
+      { ok: 'Upload', cb: fd => { const list = fd.getAll('files').filter(f => f.size || f.name); if (!list.length) { toast('Choose at least one file.'); return false; } uploadFiles(list, fd.get('folder')); } });
+  },
+  openFile: d => {
+    // Open the tab now (a browser only allows it straight after a click), then send it to the file
+    const tab = d.dl ? null : window.open('', '_blank');
+    db.files('open', { fileId: d.id, download: Boolean(d.dl) })
+      .then(r => { if (tab) tab.location.href = r.url; else location.href = r.url; })
+      .catch(err => { tab?.close(); toast(err.message); });
+  },
+  fileForm: d => {
+    const file = S.folders.flatMap(f => f.files).find(x => x.id === d.id), from = S.folders.find(f => f.files.includes(file));
+    open('Rename or move', `<label>Name<input name="name" id="ff-name" value="${esc(file.name)}" maxlength="255" required></label>
+      <label>Folder<select name="folder" id="ff-folder">${opts(S.folders.map(x => [x.id, x.name]), from.id)}</select></label>`,
+      { ok: 'Save', cb: fd => {
+        const name = fd.get('name').trim(), to = S.folders.find(f => f.id === fd.get('folder'));
+        if (!name) return false;
+        file.name = name; if (to !== from) { from.files = from.files.filter(x => x !== file); to.files.unshift(file); }
+        save(() => db.updateFile(file.id, name, to.id), 'File saved'); render();
+      } });
+  },
   conv: d => { S.ui.conv = d.id; render(); },
   // Announcements are signed by the admin's own hub, so a reply goes to a private conversation with it
   replyPriv: d => save(async () => {
@@ -1117,6 +1191,7 @@ const FORMS = {
 };
 
 const CHANGES = {
+  upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
   notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },
   asHub: el => { S.ui.asHub = el.checked; render(); },

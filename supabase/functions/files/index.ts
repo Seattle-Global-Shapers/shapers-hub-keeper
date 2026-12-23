@@ -1,0 +1,140 @@
+// Hubkeeper's file storage for the Documents page, in Cloudflare R2.
+//
+// The browser never gets the storage keys. It asks this function, with the hub's sign-in token,
+// for a short-lived link to upload or open one file; the function checks the file belongs to the
+// asking hub first. Files are stored under the hub's id, so hubs can't reach each other's files.
+//
+// Settings (Supabase > Edge Functions > Secrets): R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+// R2_SECRET_ACCESS_KEY, R2_BUCKET. Optional: HUB_QUOTA_MB (space per hub, default 1000).
+// Deploy with "Verify JWT" off, like the google function: it checks sign-in itself.
+
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { AwsClient } from 'npm:aws4fetch@1.0.20';
+
+const env = (k: string) => Deno.env.get(k) ?? '';
+const MAX_FILE = 50 * 1024 * 1024; // 50 MB per file
+const QUOTA = (Number(env('HUB_QUOTA_MB')) || 1000) * 1024 * 1024;
+const ENDPOINT = env('R2_ENDPOINT') || `https://${env('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com`; // overridable for local tests
+const BUCKET = env('R2_BUCKET');
+const r2 = new AwsClient({ accessKeyId: env('R2_ACCESS_KEY_ID'), secretAccessKey: env('R2_SECRET_ACCESS_KEY'), service: 's3', region: 'auto' });
+const objectUrl = (key: string) => `${ENDPOINT}/${BUCKET}/${key.split('/').map(encodeURIComponent).join('/')}`;
+
+function serverKey() {
+  const k = env('SUPABASE_SERVICE_ROLE_KEY');
+  if (k) return k;
+  try { return Object.values(JSON.parse(env('SUPABASE_SECRET_KEYS')) as Record<string, string>)[0] ?? ''; } catch { return ''; }
+}
+const db = createClient(env('SUPABASE_URL'), serverKey(), { auth: { persistSession: false } });
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS'
+};
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+class Problem extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) throw error; return data; };
+const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+
+type Hub = { id: string };
+type FileRow = { id: string; hub_id: string; folder_id: string; name: string; size: number; storage_key: string; content_type: string; uploaded: boolean; created_at: string };
+
+// A link that works for a few minutes, signed with the storage keys
+async function signed(method: string, key: string, seconds: number, query: Record<string, string> = {}) {
+  const u = new URL(objectUrl(key));
+  u.searchParams.set('X-Amz-Expires', String(seconds));
+  for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+  return (await r2.sign(u.toString(), { method, aws: { signQuery: true } })).url;
+}
+const removeObject = (key: string) => r2.fetch(objectUrl(key), { method: 'DELETE' });
+
+async function ownFile(hub: Hub, id: string): Promise<FileRow> {
+  const f = must(await db.from('files').select('*').eq('id', id).eq('hub_id', hub.id).maybeSingle()) as FileRow | null;
+  if (!f || !f.storage_key?.startsWith(hub.id + '/')) throw new Problem('That file wasn’t found.', 404);
+  return f;
+}
+
+// Uploads that were started more than a day ago but never finished
+async function clearUnfinished(hub: Hub) {
+  const old = must(await db.from('files').select('id, storage_key').eq('hub_id', hub.id).eq('uploaded', false)
+    .lt('created_at', new Date(Date.now() - 86400000).toISOString())) as FileRow[];
+  for (const f of old) { await removeObject(f.storage_key).catch(() => {}); await db.from('files').delete().eq('id', f.id); }
+}
+
+async function startUpload(hub: Hub, folderId: string, name: string, size: number, type: string) {
+  name = String(name).replace(/[\u0000-\u001f\/\\]+/g, ' ').trim().slice(0, 255);
+  if (!name) throw new Problem('That file has no name.');
+  if (!(size > 0)) throw new Problem(`“${name}” is empty.`);
+  if (size > MAX_FILE) throw new Problem(`“${name}” is ${mb(size)}. Files can be up to ${mb(MAX_FILE)}.`);
+  const folder = must(await db.from('folders').select('id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle());
+  if (!folder) throw new Problem('That folder wasn’t found.', 404);
+  await clearUnfinished(hub);
+  const used = (must(await db.from('files').select('size').eq('hub_id', hub.id)) as { size: number }[]).reduce((a, f) => a + Number(f.size), 0);
+  if (used + size > QUOTA) throw new Problem(`Your hub has used ${mb(used)} of its ${mb(QUOTA)}. Delete some files to make room.`, 413);
+
+  const id = crypto.randomUUID(), key = `${hub.id}/${id}`;
+  const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type.slice(0, 200) : 'application/octet-stream';
+  must(await db.from('files').insert({ id, hub_id: hub.id, folder_id: folderId, name, size, storage_key: key, content_type: contentType, uploaded: false }));
+  return { id, url: await signed('PUT', key, 900) };
+}
+
+// The browser says it's done: check the file really arrived, and record its real size
+async function finishUpload(hub: Hub, id: string) {
+  const f = await ownFile(hub, id);
+  const head = await r2.fetch(objectUrl(f.storage_key), { method: 'HEAD' });
+  if (!head.ok) throw new Problem(`“${f.name}” didn’t finish uploading. Please try again.`, 409);
+  const size = Number(head.headers.get('content-length')) || f.size;
+  if (size > MAX_FILE) { await removeObject(f.storage_key); await db.from('files').delete().eq('id', id); throw new Problem(`“${f.name}” is too large.`, 413); }
+  const row = must(await db.from('files').update({ uploaded: true, size }).eq('id', id).select().single()) as FileRow;
+  return { file: { id: row.id, folder: row.folder_id, name: row.name, size: Number(row.size), type: row.content_type, date: row.created_at.slice(0, 10) } };
+}
+
+async function openFile(hub: Hub, id: string, download: boolean) {
+  const f = await ownFile(hub, id);
+  if (!f.uploaded) throw new Problem('That file is still uploading.', 409);
+  // A plain-letters copy of the name for old browsers, and the exact name encoded as the standard asks (RFC 5987)
+  const ascii = f.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2010-\u2015]/g, '-').replace(/[^\x20-\x7e]|["\\%]/g, '_');
+  const exact = encodeURIComponent(f.name).replace(/['()*!]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return { url: await signed('GET', f.storage_key, 300, {
+    'response-content-disposition': `${download ? 'attachment' : 'inline'}; filename="${ascii}"; filename*=UTF-8''${exact}`,
+    'response-content-type': f.content_type || 'application/octet-stream'
+  }) };
+}
+
+async function deleteFile(hub: Hub, id: string) {
+  const f = await ownFile(hub, id);
+  const r = await removeObject(f.storage_key);
+  if (!r.ok && r.status !== 404) throw new Problem('The file couldn’t be deleted. Try again.', 502);
+  must(await db.from('files').delete().eq('id', id));
+  return {};
+}
+
+async function callerHub(req: Request): Promise<Hub> {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
+  if (error || !data?.user) throw new Problem('Please sign in again.', 401);
+  const hub = must(await db.from('hubs').select('id').eq('user_id', data.user.id).eq('status', 'approved').maybeSingle()) as Hub | null;
+  if (!hub) throw new Problem('Only approved hubs can store files.', 403);
+  return hub;
+}
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
+  try {
+    if (!BUCKET || !env('R2_ACCESS_KEY_ID')) throw new Problem('File storage isn’t set up yet.', 503);
+    const body = await req.json().catch(() => ({}));
+    const hub = await callerHub(req);
+    switch (body.action) {
+      case 'upload': return reply(await startUpload(hub, String(body.folderId), String(body.name || ''), Number(body.size), String(body.type || '')));
+      case 'done': return reply(await finishUpload(hub, String(body.fileId)));
+      case 'open': return reply(await openFile(hub, String(body.fileId), Boolean(body.download)));
+      case 'delete': return reply(await deleteFile(hub, String(body.fileId)));
+      default: throw new Problem('Unknown request.');
+    }
+  } catch (err) {
+    if (err instanceof Problem) return reply({ error: err.message }, err.status);
+    console.error(err);
+    return reply({ error: 'Something went wrong with file storage. Try again in a minute.' }, 500);
+  }
+});
