@@ -59,6 +59,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
 | File uploads (Cloudflare R2) | Working once R2 is set up (see "File storage" below) |
 | Project leads with their own sign-in | Working (see "Project leads" below) |
+| Download a hub's data as a spreadsheet (Account, Members and Attendance pages) | Working |
 | Recently deleted (Undo, and restore for 30 days) | Working once its database update is run (see "Recently deleted and backups" below) |
 | Nightly backups to R2, restore a hub from the Global admin page | Working once set up (see "Recently deleted and backups" below) |
 

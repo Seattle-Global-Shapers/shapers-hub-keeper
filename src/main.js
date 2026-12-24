@@ -638,6 +638,7 @@ VIEWS.members = () => {
     <span class="grow"></span>
     <button class="btn ghost" data-act="colsForm">Customise columns</button>
     <button class="btn ghost" data-act="importStart" data-kind="members">${svg('upload')}Import</button>
+    ${S.lead ? '' : `<button class="btn ghost" data-act="exportHub" data-first="Members">${svg('download')}Download</button>`}
     <button class="btn" data-act="memberForm">${svg('plus')}Add member</button>
   </div>
   <div class="tablewrap"><table class="stack"><thead><tr>${sortTh('name', 'Name')}${cols.map(k => sortTh(k, MCOLS[k].label)).join('')}</tr></thead>
@@ -691,7 +692,8 @@ VIEWS.attendance = () => {
       <input id="aupto" type="date" aria-label="Show events up to this date" value="${esc(upto)}" max="${today()}" data-change="attUpto" title="Show events up to this date">
       <button class="btn ghost sm" data-act="attPage" data-d="${latest ? '' : (all[end + ATT_PAGE - 1] || {}).date || ''}"${latest ? ' disabled' : ''} aria-label="Later events">Later ›</button>
       ${latest ? '' : `<button class="linkbtn" data-act="attPage" data-d="">Latest</button>`}</span>
-    <button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import past events</button></div>
+    <button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import past events</button>
+    ${S.lead ? '' : `<button class="btn ghost" data-act="exportHub" data-first="Attendance">${svg('download')}Download</button>`}</div>
   <p class="note" style="margin:-6px 0 12px">${evs.length ? `${latest ? 'Latest' : 'Showing'} ${evs.length} of ${all.length} past events, ${range}.` : ''} Click a box to change it. For someone not invited (·), clicks go present, absent, excused, then back to ·.${latest ? '' : ' Rates here count only the events shown.'}</p>
   ${evs.length ? `<div class="tablewrap"><table class="agrid"><thead><tr><th>Member</th>${evs.map(e => `<th title="${esc(e.title)}">${fmt(e.date, { day: 'numeric', month: 'short' })}<small>${esc(e.type.replace(' meeting', ''))}</small></th>`).join('')}<th>Rate</th></tr></thead>
   <tbody>${ms.map(m => { const a = attStats(m.id, evs); return `<tr><td><a href="#member-${m.id}" class="who" style="color:inherit;text-decoration:none">${av(m.id)}<b>${esc(m.name)}</b></a></td>
@@ -839,6 +841,9 @@ VIEWS.account = () => {
       <p class="note" style="margin-bottom:12px">${h.google ? `Emails are sent from ${esc(h.google)}` : 'Emails are sent from your hub’s Gmail once Google is connected (above)'}, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
       ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${S.notif[k] ? ' checked' : ''}>${l}</label>`).join('')}
 </section>
+    <section class="panel"><h2>Your hub’s data</h2>
+      <p class="note" style="margin-bottom:12px">Download everything as an Excel spreadsheet (it opens in Google Sheets and Numbers too): members, attendance, events, projects and tasks, one sheet each. Handy for reports, handovers, or keeping your own copy.</p>
+      <div class="bar" style="margin:0"><button class="btn ghost" data-act="exportHub">${svg('download')}Download as spreadsheet</button></div></section>
     ${trashPanel()}
     <section class="panel"><h2>Security and handover</h2>
       <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
@@ -1508,6 +1513,52 @@ function importStart(kind) {
     <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : kind === 'events' ? 'Events already in the app (same title and date) get their attendance updated, not duplicated. People are matched to members by name or email.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
 }
 // The spreadsheet reader is loaded only when someone imports an Excel file
+/* ---------- Download the hub's data as a spreadsheet ---------- */
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const YESNO = b => b ? 'Yes' : 'No';
+const RESP_WORD = { yes: 'Going', no: 'Not going', maybe: 'Maybe', none: 'No reply' };
+function hubSheets() {
+  const projName = id => proj(id)?.name || '';
+  const attended = past().filter(e => e.att);
+  const people = [...S.members].sort((a, b) => a.name.localeCompare(b.name));
+  const members = people.map(m => ({
+    Name: m.name, Role: m.role, Status: m.status, Email: m.email, Phone: m.phone, Location: m.location, 'Focus area': m.focus,
+    Birthday: m.birthday || '', Age: ageOf(m.birthday) ?? '', Joined: m.joined || '', 'Toplink access': YESNO(m.toplink),
+    'Attendance %': attStats(m.id).pct ?? '', 'Active projects': activeProjects(m.id), Notes: m.notes
+  }));
+  const attendance = people.filter(m => m.status !== 'Alumni' || attended.some(e => e.att[m.id])).map(m => {
+    const row = { Member: m.name, Status: m.status };
+    attended.forEach(e => { const v = e.att[m.id]; row[`${e.date} ${e.title}`] = v ? ATT[v][1] + (e.guests.includes(m.id) ? '' : ' (not invited)') : ''; });
+    row['Attendance %'] = attStats(m.id, attended).pct ?? '';
+    return row;
+  });
+  const events = sorted().map(e => {
+    const att = Object.values(e.att || {});
+    return { Date: e.date, Start: e.start || '', End: e.end || '', Title: e.title, Type: e.type, Project: projName(e.project), Location: e.location || '', 'Meet link': e.meet || '',
+      Invited: e.guests.length, Going: e.guests.filter(id => e.resp[id] === 'yes').length,
+      Present: e.att ? att.filter(v => v === 'present').length : '', Absent: e.att ? att.filter(v => v === 'absent').length : '', Excused: e.att ? att.filter(v => v === 'excused').length : '',
+      'Hubs invited': e.hubs.map(hubName).join(', '), 'Other guests': e.extra || '', Notes: e.notes || '' };
+  });
+  const projects = S.projects.map(p => ({ Project: p.name, Status: p.status, Lead: p.lead ? name(p.lead) : '', Due: p.due || '',
+    Team: p.team.map(name).join(', '), 'Open tasks': p.tasks.filter(t => !t.done).length, 'Done tasks': p.tasks.filter(t => t.done).length, Description: p.desc || '' }));
+  const tasks = S.projects.flatMap(p => p.tasks.map(t => ({ Project: p.name, Task: t.title, 'Assigned to': t.owners.map(name).join(', ') || 'Everyone (general task)',
+    Due: t.due || '', Done: YESNO(t.done), Details: t.details || '' })));
+  return { Members: members, Attendance: attendance, Events: events, Projects: projects, Tasks: tasks };
+}
+async function exportHub(first) {
+  try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
+  const X = window.XLSX, wb = X.utils.book_new(), sheets = hubSheets();
+  for (const n of [first, ...Object.keys(sheets)].filter((n, i, a) => n && sheets[n] && a.indexOf(n) === i)) {
+    const rows = sheets[n], ws = X.utils.json_to_sheet(rows.length ? rows : [{ [n]: 'Nothing yet' }]);
+    const keys = Object.keys(rows[0] || { [n]: '' });
+    ws['!cols'] = keys.map(k => ({ wch: Math.min(48, Math.max(k.length, ...rows.map(r => String(r[k] ?? '').length)) + 2) }));
+    if (rows.length) ws['!autofilter'] = { ref: ws['!ref'] };
+    X.utils.book_append_sheet(wb, ws, n);
+  }
+  X.writeFile(wb, `${S.hub.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Hub'} - Hubkeeper - ${today()}.xlsx`);
+  toast('Spreadsheet downloaded');
+}
+
 const loadScript = src => new Promise((ok, no) => { if (window.XLSX) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
 function parseCSV(text) {
   const semi = !text.slice(0, 1000).includes(',') && text.includes(';');
@@ -1526,7 +1577,7 @@ function parseCSV(text) {
 async function readSheet(file) {
   try {
     if (/\.csv$/i.test(file.name)) return importMap(parseCSV((await file.text()).replace(/^\uFEFF/, '')), file.name);
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    await loadScript(XLSX_URL);
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
     const sheets = wb.SheetNames.map(n => ({ n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) })).filter(x => x.rows.length);
     if (!sheets.length) return toast('That file has no rows.');
@@ -1684,6 +1735,7 @@ const A = {
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
   undo: d => restoreItem(d.id),
+  exportHub: d => exportHub(d.first),
   backupNow: async () => {
     toast('Backing up…');
     try { const r = await db.files('backupNow'); Object.assign(S, await db.loadAdmin()); render(); toast(`Backup made (${size(r.size)})`); }
