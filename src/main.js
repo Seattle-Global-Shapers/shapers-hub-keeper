@@ -96,7 +96,7 @@ const fresh = () => ({
   phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
-  ui: { route: '', q: '', status: 'All', atype: 'All', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
 /* Project leads see only these pages, and change only their own projects, meetings and folders */
@@ -537,36 +537,63 @@ VIEWS.home = () => {
 
 // Columns a hub can show on the Members page (Customise columns). Name is always shown.
 const MCOLS = {
-  role: { label: 'Role', cell: m => esc(m.role) },
-  status: { label: 'Status', cell: m => pill(m.status, STATUS[m.status]) },
-  age: { label: 'Age', cell: m => m.birthday ? `<b>${ageOf(m.birthday)}</b> <small class="mute">· ${esc(ageNote(m.birthday, m)[0].replace('Ages out', 'out'))}</small>` : '<span class="mute">—</span>' },
-  ageout: { label: 'Ages out', cell: m => m.birthday ? fmt(ageOut(m.birthday)) : '—' },
-  birthday: { label: 'Birthday', cell: m => m.birthday ? fmt(m.birthday) : '—' },
-  attendance: { label: 'Attendance', cell: m => meter(attStats(m.id).pct) },
-  projects: { label: 'Projects', cell: m => `${S.projects.filter(p => p.team.includes(m.id) && p.status !== 'Completed').length} active` },
-  toplink: { label: 'Toplink access', cell: m => m.toplink ? pill('Yes', 'ok') : pill('No', 'gray') },
-  email: { label: 'Email', cell: m => esc(m.email) },
-  phone: { label: 'Phone', cell: m => esc(m.phone) || '—' },
-  focus: { label: 'Focus area', cell: m => esc(m.focus) || '—' },
-  location: { label: 'Location', cell: m => esc(m.location) || '—' },
-  joined: { label: 'Joined', cell: m => m.joined ? fmt(m.joined) : '—' }
+  role: { label: 'Role', cell: m => esc(m.role), sort: m => m.role },
+  status: { label: 'Status', cell: m => pill(m.status, STATUS[m.status]), sort: m => Object.keys(STATUS).indexOf(m.status) },
+  age: { label: 'Age', cell: m => m.birthday ? `<b>${ageOf(m.birthday)}</b> <small class="mute">· ${esc(ageNote(m.birthday, m)[0].replace('Ages out', 'out'))}</small>` : '<span class="mute">—</span>', sort: m => m.birthday ? -parse(m.birthday) : null, up: 'Youngest first', down: 'Oldest first' },
+  ageout: { label: 'Ages out', cell: m => m.birthday ? fmt(ageOut(m.birthday)) : '—', sort: m => ageOut(m.birthday) || null, up: 'Soonest first', down: 'Latest first' },
+  birthday: { label: 'Birthday', cell: m => m.birthday ? fmt(m.birthday) : '—', sort: m => m.birthday ? m.birthday.slice(5) : null, up: 'January to December', down: 'December to January' },
+  attendance: { label: 'Attendance', cell: m => meter(attStats(m.id).pct), sort: m => attStats(m.id).pct, first: 'desc', up: 'Lowest first', down: 'Highest first' },
+  projects: { label: 'Projects', cell: m => `${activeProjects(m.id)} active`, sort: m => activeProjects(m.id), first: 'desc', up: 'Fewest first', down: 'Most first' },
+  toplink: { label: 'Toplink access', cell: m => m.toplink ? pill('Yes', 'ok') : pill('No', 'gray'), sort: m => m.toplink ? 1 : 0, first: 'desc', up: 'No first', down: 'Yes first' },
+  email: { label: 'Email', cell: m => esc(m.email), sort: m => m.email },
+  phone: { label: 'Phone', cell: m => esc(m.phone) || '—', sort: m => m.phone },
+  focus: { label: 'Focus area', cell: m => esc(m.focus) || '—', sort: m => m.focus },
+  location: { label: 'Location', cell: m => esc(m.location) || '—', sort: m => m.location },
+  joined: { label: 'Joined', cell: m => m.joined ? fmt(m.joined) : '—', sort: m => m.joined || null, up: 'Earliest first', down: 'Most recent first' }
+};
+const activeProjects = id => S.projects.filter(p => p.team.includes(id) && p.status !== 'Completed').length;
+const NAMECOL = { label: 'Name', sort: m => m.name };
+const sortCol = k => k === 'name' ? NAMECOL : MCOLS[k];
+const sortLabel = (k, dir) => { const c = sortCol(k); return `${c.label}: ${dir === 'asc' ? c.up || 'A to Z' : c.down || 'Z to A'}`; };
+// Sorting is remembered in this browser. Members without a value (no birthday, say) always come last.
+let MSORT = (() => { try { return JSON.parse(localStorage.getItem('hk.msort')) || { k: '', dir: 'asc' }; } catch { return { k: '', dir: 'asc' }; } })();
+function sortMembers(list) {
+  const c = sortCol(MSORT.k); if (!c) return list;
+  const blank = v => v === null || v === undefined || v === '' || Number.isNaN(v);
+  const vals = new Map(list.map(m => [m, c.sort(m)])), sign = MSORT.dir === 'desc' ? -1 : 1;
+  return [...list].sort((a, b) => {
+    const x = vals.get(a), y = vals.get(b);
+    if (blank(x) || blank(y)) return blank(x) - blank(y) || a.name.localeCompare(b.name);
+    const d = typeof x === 'string' ? x.localeCompare(y, undefined, { sensitivity: 'base', numeric: true }) : x - y;
+    return sign * d || a.name.localeCompare(b.name);
+  });
+}
+function setSort(k, dir) { MSORT = k ? { k, dir } : { k: '', dir: 'asc' }; localStorage.setItem('hk.msort', JSON.stringify(MSORT)); render(); }
+const sortTh = (k, label) => {
+  const on = MSORT.k === k, dir = on ? MSORT.dir : '';
+  return `<th${on ? ` aria-sort="${dir === 'asc' ? 'ascending' : 'descending'}"` : ''}><button class="sortbtn${on ? ' on' : ''}" data-act="msort" data-k="${k}" title="${on ? sortLabel(k, dir) + '. Click to ' + (dir === (sortCol(k).first || 'asc') ? 'reverse' : 'turn off sorting') : 'Sort by ' + esc(label)}">${esc(label)}<i aria-hidden="true">${on ? (dir === 'asc' ? '▲' : '▼') : '↕'}</i></button></th>`;
 };
 VIEWS.members = () => {
   const q = S.ui.q.toLowerCase(), st = S.ui.status;
-  const list = S.members.filter(m => (st === 'All' || m.status === st) && (!q || [m.name, m.role, m.email, m.focus].join(' ').toLowerCase().includes(q)));
-  const cols = S.hub.memberCols.filter(k => MCOLS[k]);
+  const tl = S.ui.toplink, cols = S.hub.memberCols.filter(k => MCOLS[k]);
+  if (MSORT.k && MSORT.k !== 'name' && !cols.includes(MSORT.k)) MSORT = { k: '', dir: 'asc' }; // its column was hidden
+  const list = sortMembers(S.members.filter(m => (st === 'All' || m.status === st) && (tl === 'All' || (tl === 'Yes') === !!m.toplink)
+    && (!q || [m.name, m.role, m.email, m.focus, m.location, m.phone].join(' ').toLowerCase().includes(q))));
+  const sorts = ['name', ...cols].flatMap(k => { const f = sortCol(k).first || 'asc'; return [f, f === 'asc' ? 'desc' : 'asc'].map(d => [k + ':' + d, sortLabel(k, d)]); });
   return `<div class="bar">
     <input id="msearch" type="search" placeholder="Search members" aria-label="Search members" value="${esc(S.ui.q)}" data-input="q">
     <select id="mstatus" aria-label="Filter by status" data-input="status">${opts([['All', 'All statuses'], ...Object.keys(STATUS)], st)}</select>
+    <select id="mtoplink" aria-label="Filter by Toplink access" data-input="toplink">${opts([['All', 'Any Toplink access'], ['Yes', 'Toplink: yes'], ['No', 'Toplink: no']], tl)}</select>
+    <select id="msortsel" class="phoneonly" aria-label="Sort members" data-change="msortSel">${opts([['', 'Sort: none'], ...sorts], MSORT.k ? MSORT.k + ':' + MSORT.dir : '')}</select>
     <span class="grow"></span>
     <button class="btn ghost" data-act="colsForm">Customise columns</button>
     <button class="btn ghost" data-act="importStart" data-kind="members">${svg('upload')}Import</button>
     <button class="btn" data-act="memberForm">${svg('plus')}Add member</button>
   </div>
-  <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th>${cols.map(k => `<th>${MCOLS[k].label}</th>`).join('')}</tr></thead>
+  <div class="tablewrap"><table class="stack"><thead><tr>${sortTh('name', 'Name')}${cols.map(k => sortTh(k, MCOLS[k].label)).join('')}</tr></thead>
   <tbody>${list.map(m => `<tr data-go="member-${m.id}" tabindex="0">
     <td><span class="who">${av(m.id)}<span><b>${esc(m.name)}</b><small>${esc(m.role)}</small></span></span></td>
-    ${cols.map(k => `<td>${MCOLS[k].cell(m)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">No members match.</td></tr>`}</tbody></table></div>`;
+    ${cols.map(k => `<td>${MCOLS[k].cell(m)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">No members match.${q || st !== 'All' || tl !== 'All' ? ' <button class="linkbtn" data-act="mclear">Clear search and filters</button>' : ''}</td></tr>`}</tbody></table></div>`;
 };
 
 VIEWS.member = id => {
@@ -1327,6 +1354,11 @@ const A = {
   boxReset: () => { S.hub.home = [...DEFAULT_HOME]; saveHub({ home: S.hub.home }); render(); },
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
+  msort: d => {
+    const first = sortCol(d.k).first || 'asc';
+    if (MSORT.k !== d.k) setSort(d.k, first); else if (MSORT.dir === first) setSort(d.k, first === 'asc' ? 'desc' : 'asc'); else setSort('');
+  },
+  mclear: () => { Object.assign(S.ui, { q: '', status: 'All', toplink: 'All' }); render(); },
   folderOpen: d => {
     const fo = S.folders.find(x => x.id === d.id); fo.open = !fo.open; render();
     save(() => db.setFolderOpen(fo.id, fo.open), fo.open ? `Project leads can now open “${fo.name}”` : `“${fo.name}” is closed to project leads`);
@@ -1462,6 +1494,7 @@ const FORMS = {
 };
 
 const CHANGES = {
+  msortSel: t => { const [k, dir] = t.value.split(':'); setSort(k, dir); },
   upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
   notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },

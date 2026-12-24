@@ -378,3 +378,11 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .maptext{margin:8px 0 0;font-size:14px}
 .openmark{font-size:11px;font-weight:600;color:var(--accent);margin-left:2px}
 .foldbar .note{margin:0}
+/* Sortable member columns */
+.sortbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font:inherit;color:inherit;border-radius:6px;white-space:nowrap}
+.sortbtn i{font-style:normal;font-size:10px;opacity:.35}
+.sortbtn:hover i,.sortbtn.on i{opacity:1}
+.sortbtn.on{color:var(--accent)}
+.sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.phoneonly{display:none}
+@media(max-width:600px){.phoneonly{display:block}}
