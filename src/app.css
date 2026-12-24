@@ -386,3 +386,11 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .sortbtn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .phoneonly{display:none}
 @media(max-width:600px){.phoneonly{display:block}}
+/* Repeating events and event files */
+.repeat{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 14px;align-items:end}
+.repeat .repeatends{display:contents}
+.repeat .repeatends[hidden],.repeat [hidden]{display:none}
+.repeat>p{grid-column:1/-1;margin:0}
+.evfiles{margin:0;padding-left:18px}
+.evfiles li{margin:2px 0}
+.repeat>label:first-child{grid-column:1/-1}

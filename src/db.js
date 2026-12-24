@@ -59,11 +59,12 @@ const memberIn = (m, hubId) => ({
 export async function loadHub(hub, opts = {}) {
   const id = hub.id;
   const q = t => sb.from(t).select('*').eq('hub_id', id);
-  const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory] = await Promise.all([
+  const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory, evFiles] = await Promise.all([
     opts.lead ? sb.rpc('lead_people').then(r => ({ ...r, data: (r.data || []).map(m => ({ role: 'Member', phone: '', location: '', focus: '', notes: '', birthday: null, joined: null, toplink: false, alumni_since: null, auto_alumni: false, ...m })) })) : q('members').order('name'), q('projects').order('created_at'), q('project_team'), q('project_history').order('id'),
     q('tasks').order('created_at'), q('events'), q('event_people'), q('event_hubs'),
     q('folders').order('position').order('created_at'), q('files').order('created_at', { ascending: false }),
-    sb.rpc('hub_directory')
+    sb.rpc('hub_directory'),
+    q('event_files').then(r => r.error ? { data: [], error: null } : r) // until the database has event files
   ].map(p => p.then(must)));
 
   const dir = directory.filter(h => h.id !== id);
@@ -81,7 +82,8 @@ export async function loadHub(hub, opts = {}) {
       const ps = people.filter(x => x.event_id === e.id), hs = evHubs.filter(x => x.event_id === e.id);
       return {
         id: e.id, title: e.title, type: e.type, date: e.date, start: hm(e.start_time), end: hm(e.end_time),
-        location: e.location, meet: e.meet_url, project: str(e.project_id), extra: e.extra_guests, notes: e.notes, gid: str(e.google_event_id), xresp: e.extra_responses || {},
+        location: e.location, meet: e.meet_url, project: str(e.project_id), series: str(e.series_id),
+        files: evFiles.filter(x => x.event_id === e.id).sort((a, b) => a.created_at.localeCompare(b.created_at)).map(x => x.file_id), extra: e.extra_guests, notes: e.notes, gid: str(e.google_event_id), xresp: e.extra_responses || {},
         guests: ps.filter(x => x.invited).map(x => x.member_id),
         resp: Object.fromEntries(ps.filter(x => x.invited).map(x => [x.member_id, x.response])),
         att: e.attendance_taken ? Object.fromEntries(ps.filter(x => x.attendance).map(x => [x.member_id, x.attendance])) : null,
@@ -140,7 +142,8 @@ export async function saveEvent(e, hubId) {
   must(await sb.from('events').upsert({
     id: e.id, hub_id: hubId, title: e.title, type: e.type, date: e.date, start_time: e.start, end_time: e.end,
     location: str(e.location), meet_url: str(e.meet), project_id: nul(e.project), extra_guests: str(e.extra), notes: str(e.notes),
-    attendance_taken: e.att !== null
+    attendance_taken: e.att !== null,
+    ...(e.series ? { series_id: e.series } : {})
   }));
   await saveEventPeople(e, hubId);
   const hubs = e.hubs || [];
@@ -160,7 +163,7 @@ export const google = (action, args) => callFunction('google', action, args, 'co
 // Folders with their finished files. A project's own folder has `project`; `open` means project leads can open it.
 const folderList = (folders, files) => folders.map(f => ({
   id: f.id, name: f.name, project: f.project_id || '', open: !!f.leads_open,
-  files: files.filter(x => x.folder_id === f.id && x.uploaded !== false).map(x => ({ id: x.id, name: x.name, size: Number(x.size), type: x.content_type || '', date: x.created_at.slice(0, 10) }))
+  files: files.filter(x => x.folder_id === f.id && x.uploaded !== false).map(x => ({ id: x.id, name: x.name, size: Number(x.size), type: x.content_type || '', date: x.created_at.slice(0, 10), token: x.share_token || '' }))
 }));
 export async function loadFolders(hubId) {
   const [folders, files] = await Promise.all([
@@ -193,6 +196,12 @@ export async function loadReplies(hubId) {
   ].map(p => p.then(must)));
   return { people, hubs, events };
 }
+// Which files are attached to an event (guests open them from the link in the invite)
+export async function setEventFiles(eventId, fileIds, hubId) {
+  must(await sb.from('event_files').delete().eq('event_id', eventId).not('file_id', 'in', `(${fileIds.join(',') || '00000000-0000-0000-0000-000000000000'})`));
+  if (fileIds.length) must(await sb.from('event_files').upsert(fileIds.map(f => ({ event_id: eventId, file_id: f, hub_id: hubId })), { onConflict: 'event_id,file_id', ignoreDuplicates: true }));
+}
+export const deleteEvents = ids => sb.from('events').delete().in('id', ids).then(must);
 export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
 
 export const renameFolder = (id, name) => sb.from('folders').update({ name }).eq('id', id).then(must);

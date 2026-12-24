@@ -108,10 +108,8 @@ const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 const FROM_GOOGLE: Record<string, string> = { accepted: 'yes', tentative: 'maybe', declined: 'no', needsAction: 'none' };
 
 // Put a Hubkeeper event into the hub's Google Calendar (or update it). Google emails the invites.
-async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
-  const link = await getLink(hub.id);
-  const e = must(await db.from('events').select('*').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as any;
-  if (!e) throw new Problem('That event wasn’t found.', 404);
+// Everyone an event invites, by email (members, other hubs and extra guests; never the hub itself)
+async function inviteEmails(e: any, link: Link) {
   const [people, hubs] = await Promise.all([
     db.from('event_people').select('members(email)').eq('event_id', e.id).eq('invited', true).then(must),
     db.from('event_hubs').select('hubs!event_hubs_guest_hub_id_fkey(email)').eq('event_id', e.id).then(must)
@@ -120,23 +118,37 @@ async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
     ...people.map(p => p.members?.email), ...hubs.map(h => h.hubs?.email),
     ...String(e.extra_guests).split(/[,;\s]+/)
   ].map(x => String(x || '').trim().toLowerCase()).filter(x => EMAIL.test(x) && x !== link.google_email.toLowerCase()));
+  return emails;
+}
 
-  const key = await accessToken(link);
-  const existing = e.google_event_id ? await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}`) : null;
-  const live = existing?.ok && existing.body.status !== 'cancelled' ? existing.body : null;
-  // Keep guests' replies: reuse Google's own entries for people still invited
-  const before = new Map<string, any>((live?.attendees || []).map((a: any) => [String(a.email).toLowerCase(), a]));
+// The event as Google Calendar wants it. `before` holds Google's own guest entries, so replies are kept.
+async function eventBody(hub: Hub, e: any, link: Link, emails: Set<string>, before: Map<string, any>) {
+  const files = must(await db.from('event_files').select('files(name, share_token, uploaded)').eq('event_id', e.id).order('created_at')) as any[];
+  const shared = files.map(x => x.files).filter((f: any) => f?.uploaded);
   const t = (x: string) => x.slice(0, 5) + ':00';
-  const body: any = {
+  return {
     summary: e.title,
-    description: [e.notes, e.meet_url && !/meet\.google\.com\//.test(e.meet_url) ? `Video call: ${e.meet_url}` : '', 'To reply, please use the Yes, No or Maybe links in this email, so your answer reaches the organiser (some email apps’ own Accept buttons don’t).', `Sent from ${hub.name} on Hubkeeper · ${SITE}`].filter(Boolean).join('\n\n'),
+    description: [e.notes, e.meet_url && !/meet\.google\.com\//.test(e.meet_url) ? `Video call: ${e.meet_url}` : '',
+      shared.length ? `Files:\n${shared.map((f: any) => `${f.name}: ${SITE.replace(/\/$/, '')}/#file-${f.share_token}`).join('\n')}` : '', 'To reply, please use the Yes, No or Maybe links in this email, so your answer reaches the organiser (some email apps’ own Accept buttons don’t).', `Sent from ${hub.name} on Hubkeeper · ${SITE}`].filter(Boolean).join('\n\n'),
     location: e.location || undefined,
     start: { dateTime: `${e.date}T${t(e.start_time)}`, timeZone: link.timezone },
     end: { dateTime: `${e.date}T${t(e.end_time)}`, timeZone: link.timezone },
     attendees: [...emails].map(x => before.get(x) || { email: x }),
     extendedProperties: { private: { hubkeeper: e.id } },
     guestsCanSeeOtherGuests: true
-  };
+  } as any;
+}
+
+async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
+  const link = await getLink(hub.id);
+  const e = must(await db.from('events').select('*').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as any;
+  if (!e) throw new Problem('That event wasn’t found.', 404);
+  const emails = await inviteEmails(e, link);
+  const key = await accessToken(link);
+  const existing = e.google_event_id ? await google(key, `${CAL}/${encodeURIComponent(e.google_event_id)}`) : null;
+  const live = existing?.ok && existing.body.status !== 'cancelled' ? existing.body : null;
+  const before = new Map<string, any>((live?.attendees || []).map((a: any) => [String(a.email).toLowerCase(), a]));
+  const body = await eventBody(hub, e, link, emails, before);
   const hasMeet = Boolean(live?.hangoutLink);
   if (wantMeet && !hasMeet) body.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
   if (!wantMeet && hasMeet) body.conferenceData = null; // Meet switched off for this event
@@ -151,6 +163,85 @@ async function saveEvent(hub: Hub, eventId: string, wantMeet: boolean) {
   if (wantMeet && r.body.hangoutLink) patch.meet_url = r.body.hangoutLink;
   must(await db.from('events').update(patch).eq('id', e.id));
   return { googleEventId: r.body.id, meet: patch.meet_url ?? e.meet_url, invited: emails.size };
+}
+
+/* ---------- Recurring events ---------- */
+// The repeat rule as Google writes it (RFC 5545). Hubkeeper makes the same dates itself, one event each.
+const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+function rrule(rule: any, count: number) {
+  const interval = Math.trunc(Number(rule?.interval) || 1);
+  if (interval < 1 || interval > 4) throw new Problem('That repeat rule isn’t supported.');
+  if (rule?.freq === 'weekly') return `RRULE:FREQ=WEEKLY${interval > 1 ? `;INTERVAL=${interval}` : ''};COUNT=${count}`;
+  if (rule?.freq === 'monthly' && Number.isInteger(rule.monthday) && rule.monthday >= 1 && rule.monthday <= 31) return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${rule.monthday};COUNT=${count}`;
+  if (rule?.freq === 'monthly' && [-1, 1, 2, 3, 4].includes(rule.nth) && DAYS[rule.weekday]) return `RRULE:FREQ=MONTHLY;BYDAY=${rule.nth}${DAYS[rule.weekday]};COUNT=${count}`;
+  throw new Problem('That repeat rule isn’t supported.');
+}
+const todayIn = (tz: string) => new Date().toLocaleDateString('en-CA', { timeZone: tz || 'UTC' });
+
+// A new series: one recurring event in Google Calendar (so guests get one invite), then each upcoming
+// date in Hubkeeper is linked to its occurrence. Any date Google doesn't produce is sent on its own.
+async function saveSeries(hub: Hub, seriesId: string, wantMeet: boolean, rule: any) {
+  const link = await getLink(hub.id);
+  const rows = must(await db.from('events').select('*').eq('series_id', seriesId).eq('hub_id', hub.id)
+    .gte('date', todayIn(link.timezone)).order('date')) as any[];
+  if (hub.lead && rows.some(e => !hub.lead!.projects.includes(String(e.project_id)))) throw new Problem('Project leads can only change their own project’s meetings.', 403);
+  if (!rows.length) return { googleEventId: null, invited: 0, dates: 0, linked: {} };
+  if (rows.some(e => e.google_event_id)) throw new Problem('That series is already in Google Calendar.', 409);
+  if (rows.length === 1) { const one = await saveEvent(hub, rows[0].id, wantMeet); return { ...one, dates: 1, linked: { [rows[0].id]: one.googleEventId } }; }
+  const first = rows[0], emails = await inviteEmails(first, link), key = await accessToken(link);
+  const body = await eventBody(hub, first, link, emails, new Map());
+  body.recurrence = [rrule(rule, rows.length)];
+  if (wantMeet) body.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
+  const r = await google(key, `${CAL}?conferenceDataVersion=1&sendUpdates=all`, { method: 'POST', body: JSON.stringify(body) });
+  if (!r.ok) throw new Problem(`Google Calendar didn’t accept the event (${r.body?.error?.message || r.status}).`, 502);
+  const master = r.body, meet = wantMeet && master.hangoutLink ? master.hangoutLink : first.meet_url;
+  const inst = await google(key, `${CAL}/${encodeURIComponent(master.id)}/instances?maxResults=250`);
+  const byDate = new Map<string, any>((inst.ok ? inst.body.items || [] : []).filter((i: any) => i.status !== 'cancelled')
+    .map((i: any) => [String(i.originalStartTime?.dateTime || i.originalStartTime?.date || '').slice(0, 10), i]));
+  let separate = 0; const linked: Record<string, string> = {};
+  for (const e of rows) {
+    const i = byDate.get(e.date);
+    if (i) { byDate.delete(e.date); linked[e.id] = i.id; must(await db.from('events').update({ google_event_id: i.id, meet_url: meet || e.meet_url }).eq('id', e.id)); }
+    else { separate++; linked[e.id] = (await saveEvent(hub, e.id, wantMeet)).googleEventId; }
+  }
+  // Occurrences with no Hubkeeper date (shouldn't happen): cancel them quietly
+  for (const i of byDate.values()) await google(key, `${CAL}/${encodeURIComponent(i.id)}?sendUpdates=none`, { method: 'DELETE' });
+  return { googleEventId: master.id, meet, invited: emails.size, dates: rows.length - separate, separate, linked };
+}
+
+// "This and later dates": one change in Google Calendar (the series now ends before this date), so guests
+// get a single update; dates sent on their own are removed one by one.
+async function deleteSeriesFrom(hub: Hub, eventId: string) {
+  const e = must(await db.from('events').select('id, date, series_id, project_id').eq('id', eventId).eq('hub_id', hub.id).maybeSingle()) as any;
+  if (!e?.series_id) throw new Problem('That event isn’t part of a series.', 404);
+  const rows = must(await db.from('events').select('id, google_event_id, project_id').eq('series_id', e.series_id).eq('hub_id', hub.id).gte('date', e.date)) as any[];
+  if (hub.lead && rows.some(x => !hub.lead!.projects.includes(String(x.project_id)))) throw new Problem('Project leads can only change their own project’s meetings.', 403);
+  const linked = rows.filter(x => x.google_event_id);
+  if (!linked.length) return { ids: rows.map(x => x.id) };
+  const link = await getLink(hub.id), key = await accessToken(link);
+  const masterOf = (g: string) => g.includes('_') ? g.slice(0, g.lastIndexOf('_')) : '';
+  const masters = new Set(linked.map(x => masterOf(x.google_event_id)).filter(Boolean));
+  for (const m of masters) {
+    const mine = linked.filter(x => masterOf(x.google_event_id) === m);
+    const inst = await google(key, `${CAL}/${encodeURIComponent(m)}/instances?maxResults=250`);
+    const items = (inst.ok ? inst.body.items || [] : []).filter((i: any) => i.status !== 'cancelled');
+    const ids = new Set(mine.map(x => x.google_event_id)), keep = items.filter((i: any) => !ids.has(i.id));
+    if (!keep.length) {
+      const r = await google(key, `${CAL}/${encodeURIComponent(m)}?sendUpdates=all`, { method: 'DELETE' });
+      if (!r.ok && r.status !== 404 && r.status !== 410) throw new Problem('Google Calendar couldn’t remove the events. Try again.', 502);
+      continue;
+    }
+    // End the series one second before the first removed date
+    const cut = items.find((i: any) => ids.has(i.id));
+    const at = new Date(new Date(cut.originalStartTime.dateTime).getTime() - 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const master = await google(key, `${CAL}/${encodeURIComponent(m)}`);
+    if (!master.ok) throw new Problem('Google Calendar couldn’t update the series. Try again.', 502);
+    const recurrence = (master.body.recurrence || []).map((x: string) => x.startsWith('RRULE:') ? x.replace(/;(COUNT|UNTIL)=[^;]*/g, '') + `;UNTIL=${at}` : x);
+    const r = await google(key, `${CAL}/${encodeURIComponent(m)}?sendUpdates=all`, { method: 'PATCH', body: JSON.stringify({ recurrence }) });
+    if (!r.ok) throw new Problem(`Google Calendar didn’t accept the change (${r.body?.error?.message || r.status}).`, 502);
+  }
+  for (const x of linked.filter(x => !masterOf(x.google_event_id))) await deleteEvent(hub, x.id);
+  return { ids: rows.map(x => x.id) };
 }
 
 // Remove from Google Calendar; Google tells the guests it's cancelled
@@ -323,6 +414,8 @@ Deno.serve(async req => {
       case 'disconnect': return reply(await disconnect(hub));
       case 'event': return reply(await saveEvent(hub, String(body.eventId), Boolean(body.meet)));
       case 'deleteEvent': return reply(await deleteEvent(hub, String(body.eventId)));
+      case 'series': return reply(await saveSeries(hub, String(body.seriesId), Boolean(body.meet), body.rule));
+      case 'deleteSeries': return reply(await deleteSeriesFrom(hub, String(body.eventId)));
       case 'replies': return reply(await syncReplies(hub));
       case 'email': { const r = await sendEmail(hub, body.to, String(body.subject || ''), String(body.text || '')); return reply({ ...r, skipped: r.skipped + leftOut }); }
       default: throw new Problem('Unknown request.');

@@ -91,6 +91,9 @@ services below that run Hubkeeper, or where the law requires it.</p>
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
 by Brevo, which receives only the hub’s email address and the message. Files uploaded to Documents
 are stored privately with Cloudflare R2, and in Hubkeeper only the hub that uploaded them can open them.
+The exception is a file the hub attaches to an event: the invite includes a link to it, and anyone with
+that link can open the file for as long as it stays attached to the event. Removing it from the event,
+or deleting it, ends the link.
 To show the weather and place hubs on the map, the hub’s city and country are looked up with
 Open-Meteo, a free weather service; like any website, it also sees the visitor’s internet address.
 Information is sent over encrypted connections.</p>

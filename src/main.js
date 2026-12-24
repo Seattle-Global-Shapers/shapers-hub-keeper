@@ -301,6 +301,8 @@ const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading',
 const HIST = []; let goingBack = false; // pages visited, for the Back button
 function route() {
   let h = location.hash.slice(1);
+  // A file shared with an event's guests: opens for anyone with the link, signed in or not
+  if (/^file-[0-9a-f]{64}$/.test(h)) { S.ui.route = h; render(); openShared(h.slice(5)); return; }
   const P = S.phase;
   if (P === 'loading') h = 'loading';
   else if (P === 'out') { if (!['welcome', 'login', 'register', 'lead'].includes(h)) h = 'welcome'; }
@@ -461,6 +463,9 @@ VIEWS.leadoff = () => `<div class="auth"><div class="authcard">
   <p>You’re signed in as <b>${esc(S.email)}</b>, but you aren’t leading an active project at the moment, so there’s nothing to show. When your hub makes you the lead of a project again, sign in and it will open straight away.</p>
   <button class="btn full" data-act="recheck">Check again</button>
   <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
+
+VIEWS.file = () => `<div class="auth"><div class="authcard"><h1 id="fileh">Opening the file…</h1><p id="fileinfo" class="mute" aria-live="polite">One moment.</p>
+  <p class="note">Shared by a hub on Hubkeeper with an event invite.</p></div></div>`;
 
 VIEWS.submitted = () => `<div class="auth"><div class="authcard">
   <h1>Thanks, request sent</h1>
@@ -869,7 +874,7 @@ async function uploadFiles(list, folderId) {
   if (!folder) return toast('Choose a folder first.');
   const ok = list.filter(f => f.size > 0 && f.size <= MAX_UPLOAD);
   const failed = list.filter(f => !ok.includes(f)).map(f => `${f.name} (${f.size ? 'over 50 MB' : 'empty'})`);
-  let done = 0;
+  let done = 0; const rows = [];
   for (const [i, file] of ok.entries()) {
     const label = ok.length > 1 ? `Uploading ${i + 1} of ${ok.length}: ${file.name}` : `Uploading ${file.name}`;
     toast(label + '…');
@@ -877,11 +882,12 @@ async function uploadFiles(list, folderId) {
       const { id, url } = await db.files('upload', { folderId: folder.id, name: file.name, size: file.size, type: file.type });
       await putFile(url, file, pct => toast(`${label} · ${pct}%`));
       const { file: row } = await db.files('done', { fileId: id });
-      folder.files.unshift({ id: row.id, name: row.name, size: row.size, type: row.type, date: row.date });
+      folder.files.unshift({ id: row.id, name: row.name, size: row.size, type: row.type, date: row.date, token: row.token || '' }); rows.push(row);
       done++; if (!dlg.open) render();
     } catch (err) { failed.push(`${file.name} (${err.message})`); }
   }
   toast(failed.length ? `${done ? `Uploaded ${done} to ${folder.name}. ` : ''}Not uploaded: ${failed.join('; ')}` : `Uploaded ${done === 1 ? ok[0].name : done + ' files'} to ${folder.name}`);
+  return rows;
 }
 function putFile(url, file, progress) {
   return new Promise((ok, no) => {
@@ -953,17 +959,24 @@ function taskForm(pid, tid) {
   taskPreview();
 }
 function eventForm(id, preset = {}) {
+  EFUP = [];
   const e = evt(id) || { title: '', type: preset.project ? 'Project meeting' : 'Monthly meeting', date: preset.date || today(), start: '18:00', end: '19:00', location: '', meet: '', guests: preset.project ? proj(preset.project).team : S.members.filter(m => m.status === 'Active').map(m => m.id), hubs: [], extra: '', project: preset.project || '', notes: '' };
   const ms = S.members.filter(m => m.status !== 'Alumni');
   open(id ? 'Edit event' : 'New event', `<div class="fields">
     <label class="full">Title<input id="ef-title" name="title" value="${esc(e.title)}" required></label>
     <label>Type<select id="ef-type" name="type">${opts(Object.keys(ETYPES), e.type)}</select></label>
-    <label>Date<input id="ef-date" name="date" type="date" value="${esc(e.date)}" required></label>
+    <label>Date<input id="ef-date" name="date" type="date" value="${esc(e.date)}" required${id ? '' : ' data-change="efRepeat"'}></label>
     <label>Starts<input id="ef-start" name="start" type="time" value="${esc(e.start)}" required></label>
     <label>Ends<input id="ef-end" name="end" type="time" value="${esc(e.end)}" required></label>
     ${S.hub.google ? `<label class="check full"><input type="checkbox" id="ef-gmeet" name="gmeet"${!e.meet || isMeet(e.meet) ? ' checked' : ''}><span>Add a Google Meet video call<br><small class="mute">${isMeet(e.meet) ? 'Keeps the existing Meet link.' : 'Google creates the link and puts it in the invite.'}</small></span></label>` : ''}
     <label class="full">${S.hub.google ? 'Or another video call link' : 'Video call link'} (optional)<input id="ef-meet" name="meet" value="${esc(isMeet(e.meet) && S.hub.google ? '' : e.meet)}" maxlength="300" placeholder="e.g. a Zoom link"></label>
     <label class="full">Location (optional)<input id="ef-loc" name="location" value="${esc(e.location)}" placeholder="Address or room, for in-person events"></label>
+    ${id ? (e.series ? `<p class="note full">${seriesNote(e)} Changes here apply to this date only.</p>` : '') : `<div class="full repeat">
+      <label>Repeat<select id="ef-repeat" name="repeat" data-change="efRepeat">${opts(repeatChoices(e.date), '')}</select></label>
+      <span class="repeatends" hidden><label>Ends<select id="ef-ends" name="ends" data-change="efRepeat">${opts([['count', 'After a number of dates'], ['until', 'On a date']], 'count')}</select></label>
+      <label class="endcount">Dates<input id="ef-count" name="count" type="number" min="2" max="${MAX_SERIES}" value="6" data-change="efRepeat"></label>
+      <label class="enduntil" hidden>Last date<input id="ef-until" name="until" type="date" data-change="efRepeat"></label></span>
+      <p class="note" id="ef-reppreview" aria-live="polite"></p></div>`}
     <label class="full">Linked project<select id="ef-proj" name="project"${S.lead ? ' required' : ''}>${opts(S.lead ? S.projects.filter(mine).map(p => [p.id, p.name]) : [['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project || (S.lead ? S.lead.projects[0] : ''))}</select></label></div>
     <div><div class="pickhead"><b>Invite members</b><span class="grow"></span>
         <button type="button" class="btn ghost sm" data-act="checkAll" data-v="all">Invite all</button>
@@ -976,9 +989,13 @@ function eventForm(id, preset = {}) {
       <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? ' The tags show this event’s time where each hub is.' : ' No other hubs yet.'}</p></details>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
+    ${eventFilesField(e)}
     <p class="note">${S.hub.google ? `Google Calendar (${esc(S.hub.google)}) emails the invites, and updates guests when you change or delete the event. Past events aren’t sent.` : S.lead ? 'Invites aren’t emailed until the hub’s leadership connects Google.' : 'Invites aren’t emailed: <a href="#account" data-close>connect Google</a> on the Account page to send them.'}</p>`,
     { ok: id ? 'Save changes' : 'Create event', cb: fd => {
       const d = Object.fromEntries(fd); d.guests = fd.getAll('guests'); d.hubs = fd.getAll('hubs'); d.meet = d.meet.trim(); d.gmeet = fd.has('gmeet');
+      const files = [...new Set(fd.getAll('efiles'))], ups = [...EFUP], rep = !id && d.repeat ? repeatPlan(fd) : null;
+      ['efiles', 'repeat', 'ends', 'count', 'until'].forEach(k => delete d[k]);
+      if (rep?.error) { toast(rep.error); return false; }
       if (d.gmeet) d.meet = isMeet(evt(id)?.meet) ? evt(id).meet : ''; // Google adds or keeps the Meet link
       delete d.gmeet; const gmeet = fd.has('gmeet');
       if (d.end <= d.start) { toast('The end time must be after the start time.'); return false; }
@@ -987,17 +1004,134 @@ function eventForm(id, preset = {}) {
         const hresp = {}; d.hubs.forEach(h => hresp[h] = ev.hresp?.[h] || 'none');
         // Keep walk-ins' marks; newly invited guests start as absent
         Object.assign(ev, d, { resp, hresp }); if (ev.att) { const att = {}; d.guests.forEach(g => att[g] = ev.att[g] || 'absent'); Object.entries(ev.att).forEach(([g, v]) => { if (!d.guests.includes(g) && v === 'present') att[g] = v; }); ev.att = att; }
-        save(async () => { await db.saveEvent(ev, H()); toast(await calSync(ev, gmeet, 'Event updated')); });
+        save(async () => { await db.saveEvent(ev, H()); await attachFiles([ev], files, ups); toast(await calSync(ev, gmeet, 'Event updated')); });
       } else {
         const resp = {}; d.guests.forEach(g => resp[g] = 'none');
-        const isPast = d.date < today(); const att = isPast ? Object.fromEntries(d.guests.map(g => [g, 'absent'])) : null;
-        const ev = { id: uid(), ...d, resp, att, hresp: Object.fromEntries(d.hubs.map(h => [h, 'none'])) };
-        S.events.push(ev);
+        const make = (date, series) => ({ id: uid(), ...d, date, series, resp: { ...resp }, att: date < today() ? Object.fromEntries(d.guests.map(g => [g, 'absent'])) : null, hresp: Object.fromEntries(d.hubs.map(h => [h, 'none'])) });
         S.ui.cal = d.date.slice(0, 7);
-        save(async () => { await db.saveEvent(ev, H()); toast(isPast ? 'Past event added. Record attendance on the Attendance page.' : await calSync(ev, gmeet, `Event created with ${d.guests.length} member${d.guests.length === 1 ? '' : 's'} invited`)); });
+        if (rep) {
+          const sid = uid(), evs = rep.dates.map(x => make(x, sid)); S.events.push(...evs);
+          save(async () => { for (const ev of evs) await db.saveEvent(ev, H()); await attachFiles(evs, files, ups); toast(await seriesSync(evs, sid, rep.rule, gmeet)); });
+          return;
+        }
+        const ev = make(d.date, ''), isPast = ev.att !== null;
+        S.events.push(ev);
+        save(async () => { await db.saveEvent(ev, H()); await attachFiles([ev], files, ups); toast(isPast ? 'Past event added. Record attendance on the Attendance page.' : await calSync(ev, gmeet, `Event created with ${d.guests.length} member${d.guests.length === 1 ? '' : 's'} invited`)); });
       }
     } });
 }
+/* ---------- Recurring events ---------- */
+// Each date is its own event (own attendance) sharing a series id; Google Calendar gets one recurring event.
+const MAX_SERIES = 52, WDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], ORD = ['', 'first', 'second', 'third', 'fourth'];
+const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function repeatChoices(date) {
+  const d = parse(date), wd = WDAYS[d.getDay()], n = Math.ceil(d.getDate() / 7), last = d.getDate() + 7 > daysIn(d.getFullYear(), d.getMonth());
+  return [['', 'Doesn’t repeat'], ['weekly', `Every week on ${wd}`], ['biweekly', `Every 2 weeks on ${wd}`],
+    ...(n <= 4 ? [['nth', `Every month on the ${ORD[n]} ${wd}`]] : []), ...(last ? [['last', `Every month on the last ${wd}`]] : []),
+    ['day', `Every month on the ${ordinal(d.getDate())}`]];
+}
+function repeatRule(kind, date) {
+  const d = parse(date);
+  return { weekly: { freq: 'weekly', interval: 1 }, biweekly: { freq: 'weekly', interval: 2 }, nth: { freq: 'monthly', nth: Math.ceil(d.getDate() / 7), weekday: d.getDay() },
+    last: { freq: 'monthly', nth: -1, weekday: d.getDay() }, day: { freq: 'monthly', monthday: d.getDate() } }[kind];
+}
+// The same dates Google's rule gives: months without that day (say the 31st) are skipped
+function seriesDates(start, rule, count, until) {
+  const out = [], d0 = parse(start), ok = x => out.length < count && (!until || x <= until);
+  if (rule.freq === 'weekly') { for (let d = new Date(d0); ok(iso(d)) && out.length < MAX_SERIES; d.setDate(d.getDate() + 7 * rule.interval)) out.push(iso(d)); return out; }
+  for (let k = 0; k < 240 && out.length < MAX_SERIES; k++) {
+    const y = d0.getFullYear() + Math.floor((d0.getMonth() + k) / 12), m = (d0.getMonth() + k) % 12, dim = daysIn(y, m);
+    let day;
+    if (rule.monthday) day = rule.monthday <= dim ? rule.monthday : 0;
+    else { const first = (rule.weekday - new Date(y, m, 1).getDay() + 7) % 7 + 1; day = rule.nth === -1 ? first + 7 * Math.floor((dim - first) / 7) : first + 7 * (rule.nth - 1); if (day > dim) day = 0; }
+    if (!day) continue;
+    const x = iso(new Date(y, m, day)); if (x < start) continue;
+    if (!ok(x)) break; out.push(x);
+  }
+  return out;
+}
+function repeatPlan(fd) {
+  const date = fd.get('date'), rule = repeatRule(fd.get('repeat'), date);
+  if (!date || !rule) return { error: 'Choose a date first.' };
+  const byDate = fd.get('ends') === 'until', until = fd.get('until');
+  if (byDate && (!until || until <= date)) return { error: 'Choose a last date after the first one.' };
+  const count = byDate ? MAX_SERIES : Math.min(MAX_SERIES, Math.max(2, +fd.get('count') || 0));
+  const dates = seriesDates(date, rule, count, byDate ? until : '');
+  if (dates.length < 2) return { error: 'That gives only one date. Choose a later last date.' };
+  return { rule, dates, capped: byDate && dates.length === MAX_SERIES && dates.at(-1) < until };
+}
+function repeatPreview() {
+  const box = $('#ef-reppreview'); if (!box) return;
+  const f = dform.elements, was = f.repeat.value;
+  // Keep the wording in step with the date (e.g. "second Tuesday")
+  f.repeat.innerHTML = opts(repeatChoices(f.date.value || today()), was);
+  if (![...f.repeat.options].some(o => o.value === was)) f.repeat.value = '';
+  $('.repeatends').hidden = !f.repeat.value; $('.endcount').hidden = f.ends.value === 'until'; $('.enduntil').hidden = f.ends.value !== 'until';
+  if (!f.repeat.value) { box.textContent = ''; return; }
+  const p = repeatPlan(new FormData(dform));
+  if (p.error) { box.textContent = p.error; return; }
+  const yr = f.date.value.slice(0, 4), short = x => fmt(x, { day: 'numeric', month: 'short', ...(x.slice(0, 4) === yr ? {} : { year: 'numeric' }) });
+  const list = p.dates.length > 6 ? [...p.dates.slice(0, 4).map(short), '…', short(p.dates.at(-1))].join(', ') : p.dates.map(short).join(', ');
+  box.textContent = `${p.dates.length} dates: ${list}.${p.capped ? ` Up to ${MAX_SERIES} dates at a time.` : ''} Each date gets its own attendance${S.hub.google ? ', and Google Calendar sends one invite for the whole series' : ''}.`;
+}
+const seriesNote = e => { const all = S.events.filter(x => x.series === e.series).sort((a, b) => a.date.localeCompare(b.date)); return `Date ${all.findIndex(x => x.id === e.id) + 1} of ${all.length} in a repeating series.`; };
+async function seriesSync(evs, sid, rule, meet) {
+  const later = evs.filter(e => e.date >= today()), said = `Series created: ${evs.length} dates`;
+  if (!S.hub.google || !later.length) return said + '.';
+  try {
+    const r = await db.google('series', { seriesId: sid, meet, rule });
+    later.forEach(e => { e.gid = r.linked?.[e.id] || ''; if (r.meet) e.meet = r.meet; }); render();
+    return `${said}. ${r.invited ? 'Google Calendar sent one invite for the series' : 'Added to Google Calendar'}${r.meet && meet ? ', with a Meet link' : ''}.`;
+  } catch (err) { return `${said} in Hubkeeper, but not in Google Calendar: ${err.message}`; }
+}
+
+/* ---------- Files on events ---------- */
+// Guests open them from a link in the invite (no sign-in), while the file stays attached to the event.
+let EFUP = []; // files chosen in the event form, uploaded when it's saved
+const fileById = id => { for (const f of S.folders) { const x = f.files.find(x => x.id === id); if (x) return { ...x, folder: f }; } return null; };
+function eventFilesField(e) {
+  const have = e.files || [];
+  const pick = S.folders.flatMap(f => f.files.map(x => ({ ...x, folder: f }))).filter(x => !S.lead || myFolder(x.folder) || have.includes(x.id));
+  const hidden = have.filter(h => !pick.some(x => x.id === h));
+  return `<details class="multi"${have.length ? ' open' : ''}><summary><b>Files</b> <span class="mute">${have.length ? have.length + ' attached' : 'Optional: a deck or agenda for guests'}</span></summary>
+    <p class="note">Guests can open these from a link in the invite, without signing in. The link stops working if the file is removed from the event or deleted.</p>
+    <div class="bar" style="margin:8px 0"><label class="btn ghost sm" for="ef-upload">${svg('upload')}Upload a file</label><input type="file" id="ef-upload" multiple hidden data-change="efUpload"><span class="note">Up to 50 MB. It’s also kept in Documents.</span></div>
+    <ul class="reslist" id="ef-uploads"></ul>
+    ${pick.length ? `<input type="search" placeholder="Or choose from Documents" aria-label="Search Documents" data-filter="#ef-docs"><div class="checks" id="ef-docs">${pick.map(x => `<label data-name="${esc(x.name.toLowerCase())}"><input type="checkbox" name="efiles" value="${x.id}"${have.includes(x.id) ? ' checked' : ''}><span>${esc(x.name)}<br><small class="mute">${esc(x.folder.name)}</small></span></label>`).join('')}</div>` : ''}
+    ${hidden.map(h => `<input type="hidden" name="efiles" value="${h}">`).join('')}</details>`;
+}
+function showUploads() {
+  const box = $('#ef-uploads'); if (!box) return;
+  box.innerHTML = EFUP.map((f, i) => `<li>${esc(f.name)} <small class="mute">(${size(f.size)}, uploads when you save)</small> <button type="button" class="linkbtn" data-act="efUnstage" data-i="${i}">Remove</button></li>`).join('');
+}
+// Where an event's new files go: its project's folder, else an "Event files" folder (made when first needed)
+async function eventFolder(projectId) {
+  const pf = S.folders.find(f => projectId && f.project === projectId) || (S.lead && S.folders.find(myFolder));
+  if (pf) return pf;
+  let f = S.folders.find(f => !f.project && f.name === 'Event files');
+  if (!f) { f = { id: uid(), name: 'Event files', project: '', open: false, files: [] }; await db.createFolder(f, H(), S.folders.length); S.folders.push(f); }
+  return f;
+}
+async function attachFiles(evs, ids, ups) {
+  const before = evs[0].files || [];
+  if (ups.length) { const rows = await uploadFiles(ups, (await eventFolder(evs[0].project)).id) || []; ids = [...ids, ...rows.map(r => r.id)]; }
+  if (!ups.length && ids.length === before.length && ids.every(x => before.includes(x))) return;
+  for (const ev of evs) { await db.setEventFiles(ev.id, ids, H()); ev.files = [...ids]; }
+}
+const shareUrl = tok => `${location.origin}${location.pathname}#file-${tok}`;
+let openedShare = '';
+async function openShared(tok) {
+  if (openedShare === tok) return; openedShare = tok;
+  try {
+    const r = await db.files('shared', { token: tok });
+    const box = $('#fileinfo'); if (!box) return;
+    $('#fileh').textContent = r.name;
+    box.innerHTML = `Opening… If nothing happens, <a href="${esc(r.url)}">open it here</a>.`;
+    location.replace(r.url);
+  } catch (err) { openedShare = ''; $('#fileh').textContent = 'Can’t open this file'; $('#fileinfo').textContent = err.message; }
+}
+
 const guestEmails = e => [...new Set(String(e.extra || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))];
 const isMeet = u => /(^|\/\/)meet\.google\.com\//i.test(u || '');
 // After an event is saved: put it in the hub's Google Calendar (which emails the invites). Returns what to tell the person.
@@ -1044,7 +1178,9 @@ function viewEvent(id) {
     ${e.location ? `<dt>Where</dt><dd>${esc(e.location)}</dd>` : ''}
     ${p ? `<dt>Project</dt><dd><a href="#project-${p.id}" data-close>${esc(p.name)}</a></dd>` : ''}
     ${e.extra && isPast ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
-    ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}</dl>
+    ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}
+    ${e.series ? `<dt>Repeats</dt><dd>${seriesNote(e)}</dd>` : ''}
+    ${e.files?.length ? `<dt>Files</dt><dd><ul class="evfiles">${e.files.map(fileById).map(f => f ? `<li><a href="${f.token ? esc(shareUrl(f.token)) : '#documents'}" target="_blank" rel="noopener">${esc(f.name)}</a>${f.token ? ` <button type="button" class="linkbtn" data-act="copyLink" data-t="${f.token}">Copy link</button>` : ''}</li>` : '<li class="mute">A file in a folder you can’t open</li>').join('')}</ul></dd>` : ''}</dl>
     ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
       <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ` <small class="mute">(${e.att[g] === 'present' ? 'walk-in' : 'not invited'})</small>`}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1"${myEvent(e) ? '' : ' disabled'} aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
       ${S.lead ? '' : '<p class="note">To add a walk-in, click their · box on the Attendance page.</p>'}</div>`
@@ -1395,7 +1531,22 @@ const A = {
   eventForm: d => { if (S.auth) eventForm(null, { date: d.date, project: d.project }); },
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
-  delEvent: d => { const ev = evt(d.id), g = ev.gid && S.hub.google; dlg.close(); confirmBox('Delete event?', `“${esc(ev.title)}” will be deleted${g ? ', removed from Google Calendar, and guests will be told it’s cancelled' : ''}.`, 'Delete event', () => { save(async () => { if (g) await db.google('deleteEvent', { eventId: d.id }); await db.deleteEvent(d.id); }, 'Event deleted'); S.events = S.events.filter(e => e.id !== d.id); render(); }); },
+  delEvent: d => { const ev = evt(d.id), g = ev.gid && S.hub.google; dlg.close();
+    if (ev.series) {
+      const later = S.events.filter(x => x.series === ev.series && x.date >= ev.date), lg = S.hub.google && later.some(x => x.gid);
+      return open('Delete event?', `<p>“${esc(ev.title)}” on ${fmt(ev.date)} repeats.</p>
+        <label class="check"><input type="radio" name="which" value="one" checked><span>Only this date</span></label>
+        ${later.length > 1 ? `<label class="check"><input type="radio" name="which" value="later"><span>This date and the ${later.length - 1} later ${later.length === 2 ? 'one' : 'ones'} in the series</span></label>` : ''}
+        <p class="note">Earlier dates and their attendance stay.${g || lg ? ' Google Calendar tells guests about the cancellation.' : ''}</p>`, { ok: 'Delete', danger: true, cb: fd => {
+          const ids = fd.get('which') === 'later' ? later.map(x => x.id) : [ev.id];
+          save(async () => {
+            if (ids.length > 1) { if (lg) await db.google('deleteSeries', { eventId: ev.id }); await db.deleteEvents(ids); }
+            else { if (g) await db.google('deleteEvent', { eventId: ev.id }); await db.deleteEvent(ev.id); }
+          }, ids.length > 1 ? `${ids.length} dates deleted` : 'Event deleted');
+          S.events = S.events.filter(x => !ids.includes(x.id));
+        } });
+    }
+    confirmBox('Delete event?', `“${esc(ev.title)}” will be deleted${g ? ', removed from Google Calendar, and guests will be told it’s cancelled' : ''}.`, 'Delete event', () => { save(async () => { if (g) await db.google('deleteEvent', { eventId: d.id }); await db.deleteEvent(d.id); }, 'Event deleted'); S.events = S.events.filter(e => e.id !== d.id); render(); }); },
   gConnect: async () => {
     try { await loadGsi(); } catch { return toast('Couldn’t load Google’s sign-in. Check your connection and try again.'); }
     window.google.accounts.oauth2.initCodeClient({
@@ -1422,6 +1573,8 @@ const A = {
   boxReset: () => { S.hub.home = [...DEFAULT_HOME]; saveHub({ home: S.hub.home }); render(); },
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
+  efUnstage: d => { EFUP.splice(+d.i, 1); showUploads(); },
+  copyLink: d => navigator.clipboard.writeText(shareUrl(d.t)).then(() => toast('Link copied. Anyone with it can open the file while it’s attached to the event.'), () => toast(shareUrl(d.t))),
   msort: d => {
     const first = sortCol(d.k).first || 'asc';
     if (MSORT.k !== d.k) setSort(d.k, first); else if (MSORT.dir === first) setSort(d.k, first === 'asc' ? 'desc' : 'asc'); else setSort('');
@@ -1562,6 +1715,12 @@ const FORMS = {
 };
 
 const CHANGES = {
+  efRepeat: () => repeatPreview(),
+  efUpload: t => {
+    const big = [...t.files].filter(f => f.size > MAX_UPLOAD || !f.size);
+    EFUP.push(...[...t.files].filter(f => !big.includes(f))); t.value = ''; showUploads();
+    if (big.length) toast(`Not added: ${big.map(f => f.name).join(', ')} (empty or over 50 MB)`);
+  },
   msortSel: t => { const [k, dir] = t.value.split(':'); setSort(k, dir); },
   upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },

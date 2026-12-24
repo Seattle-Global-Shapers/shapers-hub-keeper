@@ -11,14 +11,21 @@ Each hub's leadership team signs in with the hub's shared account and can:
   Events show where the members who are going are based, to help pick a place.
 - **Attendance**: a grid of members against past events. Monthly meetings count for everyone,
   project meetings count for that project's team, and coming to any event earns credit.
-  Excused absences never count. Walk-ins can be marked present.
+  Excused absences never count. Anyone not invited can be marked present, absent or excused
+  (useful for past events added later). Past events, with attendance, can be imported from a
+  spreadsheet (one event per row; Present, Absent and Excused columns list names or emails).
 - **Projects**: a board by status, with tasks (title, details, assignee, due date),
   status history and linked meetings.
 - **Calendar**: month view and upcoming list, with other hubs invited to events. With the hub's
   Google account connected, events go into its Google Calendar with a Meet link, Google emails
   the invites and updates, and guests' replies show in Hubkeeper. Each hub has a time zone
   (set from its browser, changeable on Account), and invited hubs show with the event's time in
-  their own local time.
+  their own local time. Events can repeat (every week, every 2 weeks, monthly on the nth or last
+  weekday, or on a day of the month; up to 52 dates): each date is its own event with its own
+  attendance, and Google Calendar gets one recurring event, so guests get one invite. Deleting
+  offers "only this date" or "this and later dates". Files can be attached to an event (uploaded
+  from the event form or picked from Documents); the invite links to them through
+  hubkeeper.org/#file-…, which works without signing in while the file stays attached.
 - **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos)
   with file uploads (up to 50 MB each, dragged in or chosen), opening, downloading, renaming and
   moving. Folders can be added, renamed and deleted (with their files). Only the hub can open its files.

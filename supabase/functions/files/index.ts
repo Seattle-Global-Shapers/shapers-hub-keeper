@@ -38,7 +38,7 @@ const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
 
 // A hub account, or a project lead (who can open some folders and add files only to their projects' folders)
 type Hub = { id: string; lead?: { read: string[]; write: string[] } };
-type FileRow = { id: string; hub_id: string; folder_id: string; name: string; size: number; storage_key: string; content_type: string; uploaded: boolean; created_at: string };
+type FileRow = { id: string; hub_id: string; folder_id: string; name: string; size: number; storage_key: string; content_type: string; uploaded: boolean; created_at: string; share_token?: string };
 
 // A link that works for a few minutes, signed with the storage keys
 async function signed(method: string, key: string, seconds: number, query: Record<string, string> = {}) {
@@ -89,19 +89,35 @@ async function finishUpload(hub: Hub, id: string) {
   const size = Number(head.headers.get('content-length')) || f.size;
   if (size > MAX_FILE) { await removeObject(f.storage_key); await db.from('files').delete().eq('id', id); throw new Problem(`“${f.name}” is too large.`, 413); }
   const row = must(await db.from('files').update({ uploaded: true, size }).eq('id', id).select().single()) as FileRow;
-  return { file: { id: row.id, folder: row.folder_id, name: row.name, size: Number(row.size), type: row.content_type, date: row.created_at.slice(0, 10) } };
+  return { file: { id: row.id, folder: row.folder_id, name: row.name, size: Number(row.size), type: row.content_type, date: row.created_at.slice(0, 10), token: row.share_token || '' } };
 }
 
 async function openFile(hub: Hub, id: string, download: boolean) {
   const f = await ownFile(hub, id, false);
   if (!f.uploaded) throw new Problem('That file is still uploading.', 409);
   // A plain-letters copy of the name for old browsers, and the exact name encoded as the standard asks (RFC 5987)
+  return { url: await fileLink(f, download) };
+}
+// A short-lived link to the file itself, named as the hub named it
+async function fileLink(f: { name: string; storage_key: string; content_type: string | null }, download: boolean) {
   const ascii = f.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2010-\u2015]/g, '-').replace(/[^\x20-\x7e]|["\\%]/g, '_');
   const exact = encodeURIComponent(f.name).replace(/['()*!]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  return { url: await signed('GET', f.storage_key, 300, {
+  return await signed('GET', f.storage_key, 300, {
     'response-content-disposition': `${download ? 'attachment' : 'inline'}; filename="${ascii}"; filename*=UTF-8''${exact}`,
     'response-content-type': f.content_type || 'application/octet-stream'
-  }) };
+  });
+}
+
+// A file attached to an event, opened from the link in the invite (no sign-in needed).
+// The link works only while the file is attached to at least one event.
+async function sharedFile(token: string, download: boolean) {
+  const gone = new Problem('This file isn’t shared any more. Ask the hub for a new link.', 404);
+  if (!/^[0-9a-f]{64}$/.test(token)) throw gone;
+  const f = must(await db.from('files').select('id, name, storage_key, content_type, uploaded').eq('share_token', token).maybeSingle()) as any;
+  if (!f || !f.uploaded) throw gone;
+  const used = must(await db.from('event_files').select('event_id').eq('file_id', f.id).limit(1)) as any[];
+  if (!used.length) throw gone;
+  return { name: f.name, url: await fileLink(f, download) };
 }
 
 async function deleteFile(hub: Hub, id: string) {
@@ -149,6 +165,7 @@ Deno.serve(async req => {
   try {
     if (!BUCKET || !env('R2_ACCESS_KEY_ID')) throw new Problem('File storage isn’t set up yet.', 503);
     const body = await req.json().catch(() => ({}));
+    if (body.action === 'shared') return reply(await sharedFile(String(body.token || ''), Boolean(body.download)));
     const hub = await callerHub(req);
     switch (body.action) {
       case 'upload': return reply(await startUpload(hub, String(body.folderId), String(body.name || ''), Number(body.size), String(body.type || '')));
