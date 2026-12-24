@@ -397,3 +397,19 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .attnav{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .attnav input[type=date]{width:auto}
 .brandmark{display:block;flex:none;stroke:none;fill:initial}
+/* Hub picker on the event form: type to search, or open the list */
+.hubpick{display:flex;flex-direction:column;gap:8px}
+.combo{position:relative}
+.combo input{width:100%;padding-right:42px}
+.combobtn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:grid;place-items:center;border:0;background:none;color:var(--mute);border-radius:8px;cursor:pointer}
+.combobtn:hover{background:var(--pale)}.combobtn svg{width:18px;height:18px}
+.comboopts{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;margin:0;padding:4px;list-style:none;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(15,27,77,.16);max-height:248px;overflow:auto}
+.comboopts li{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:8px;cursor:pointer}
+.comboopts li:hover,.comboopts li.on{background:var(--pale)}
+.comboopts li b{display:block;font-weight:600}.comboopts li small{display:block}
+.comboopts li.none{cursor:default;color:var(--mute)}.comboopts li.none:hover{background:none}
+.comboopts .av{width:30px;height:30px;font-size:11px;flex:none}
+.hubchips:empty{display:none}
+.hubchip{flex-wrap:wrap;row-gap:2px;padding-right:4px}
+.chipx{border:0;background:none;font-size:18px;line-height:1;width:26px;height:26px;border-radius:99px;cursor:pointer;color:var(--mute)}
+.chipx:hover{background:var(--pale);color:var(--ink)}

@@ -66,6 +66,7 @@ const ICONS = {
   admin: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>',
   out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
@@ -1038,10 +1039,12 @@ function eventForm(id, preset = {}) {
         <button type="button" class="btn ghost sm" data-act="checkAll" data-v="active">Active only</button>
         <button type="button" class="btn ghost sm" data-act="checkAll" data-v="none">Clear</button></div>
       <div class="checks">${ms.map(m => `<label><input type="checkbox" name="guests" value="${m.id}" data-status="${esc(m.status)}"${e.guests.includes(m.id) ? ' checked' : ''}>${esc(m.name)}${m.status !== 'Active' ? ` <small class="mute">(${esc(m.status)})</small>` : ''}</label>`).join('')}</div></div>
-    <details class="multi"${e.hubs.length ? ' open' : ''}><summary><b>Invite other hubs</b> <span class="mute" id="hubcount">${e.hubs.length ? e.hubs.length + ' selected' : 'None selected'}</span></summary>
-      <input id="ef-hubsearch" type="search" placeholder="Search hubs" aria-label="Search hubs" data-filter="#hublist">
-      <div class="checks" id="hublist">${S.hubDirectory.map(h => `<label data-name="${esc(h.name.toLowerCase())}"><input type="checkbox" name="hubs" value="${esc(h.id)}"${e.hubs.includes(h.id) ? ' checked' : ''}><span>${esc(h.name)}<br><small class="mute">${esc(h.email)}</small> <small class="tztag hubtz" data-tz="${esc(h.timezone || '')}" data-place="${esc(h.city || '')}" hidden></small></span></label>`).join('')}</div>
-      <p class="note">Only hubs with an approved account are listed.${S.hubDirectory.length ? ' The tags show this event’s time where each hub is.' : ' No other hubs yet.'}</p></details>
+    <div class="hubpick"><div class="pickhead"><b>Invite other hubs</b> <span class="mute" id="hubcount">${hubCountText(e.hubs.length)}</span></div>
+      ${S.hubDirectory.length ? `<div class="combo"><input id="ef-hubsearch" type="text" role="combobox" aria-expanded="false" aria-controls="hubopts" aria-autocomplete="list" autocomplete="off" placeholder="Type a hub, city or country, or open the list" aria-label="Find a hub to invite">
+        <button type="button" class="combobtn" data-act="hubToggle" aria-label="Show all hubs" tabindex="-1">${svg('chevron')}</button>
+        <ul class="comboopts" id="hubopts" role="listbox" aria-label="Hubs" hidden></ul></div>` : ''}
+      <div class="chips hubchips" id="hubchips">${e.hubs.map(hubChip).join('')}</div>
+      <p class="note">${S.hubDirectory.length ? `Any of the ${S.hubDirectory.length} hub${S.hubDirectory.length === 1 ? '' : 's'} signed up on Hubkeeper. The tags show this event’s time where each hub is.` : 'No other hubs have signed up yet.'}</p></div>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
     ${eventFilesField(e)}
@@ -1185,6 +1188,36 @@ async function openShared(tok) {
     box.innerHTML = `Opening… If nothing happens, <a href="${esc(r.url)}">open it here</a>.`;
     location.replace(r.url);
   } catch (err) { openedShare = ''; $('#fileh').textContent = 'Can’t open this file'; $('#fileinfo').textContent = err.message; }
+}
+
+/* ---------- Picking hubs to invite (type to search, or open the list) ---------- */
+const plain = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); // "Kraków" matches "krakow"
+const hubCountText = n => n ? `${n} invited` : 'None invited';
+const hubPlace = h => [h.city, h.country].filter(Boolean).join(', ');
+const hubChip = id => { const h = S.hubDirectory.find(x => x.id === id) || { id, name: hubName(id) };
+  return `<span class="chipm hubchip"><input type="hidden" name="hubs" value="${esc(id)}"><span class="av">${esc(ini(h.name))}</span><span>${esc(h.name)}${h.city ? ` <small class="mute">${esc(hubPlace(h))}</small>` : ''} <small class="tztag hubtz" data-tz="${esc(h.timezone || '')}" data-place="${esc(h.city || '')}" hidden></small></span>
+    <button type="button" class="chipx" data-act="hubPick" data-id="${esc(id)}" aria-label="Remove ${esc(h.name)}">×</button></span>`; };
+const pickedHubs = () => [...dform.querySelectorAll('input[name=hubs]')].map(x => x.value);
+let hubActive = -1;
+function hubOptions(open = true) {
+  const box = $('#hubopts'), q = $('#ef-hubsearch'); if (!box) return;
+  if (!open) { box.hidden = true; q.setAttribute('aria-expanded', 'false'); hubActive = -1; return; }
+  const want = plain(q.value.trim()), picked = pickedHubs();
+  const list = S.hubDirectory.filter(h => !want || plain(`${h.name} ${h.city} ${h.country}`).includes(want));
+  if (hubActive >= list.length) hubActive = list.length - 1;
+  box.innerHTML = list.map((h, i) => `<li role="option" id="hubopt-${i}" aria-selected="${picked.includes(h.id)}" class="${i === hubActive ? 'on' : ''}" data-act="hubPick" data-id="${esc(h.id)}" data-keep="1">
+    <span class="av">${esc(ini(h.name))}</span><span class="grow"><b>${esc(h.name)}</b><small class="mute">${esc(hubPlace(h) || h.email || '')}</small></span>${picked.includes(h.id) ? `<span class="pill ok">Invited</span>` : ''}</li>`).join('')
+    || `<li class="none">No signed-up hub matches “${esc(q.value.trim())}”.</li>`;
+  box.hidden = false; q.setAttribute('aria-expanded', 'true');
+  if (hubActive >= 0) { q.setAttribute('aria-activedescendant', 'hubopt-' + hubActive); box.children[hubActive]?.scrollIntoView({ block: 'nearest' }); } else q.removeAttribute('aria-activedescendant');
+}
+function toggleHub(id) {
+  const chips = $('#hubchips'), had = pickedHubs().includes(id);
+  if (had) chips.querySelector(`input[name=hubs][value="${CSS.escape(id)}"]`).closest('.hubchip').remove();
+  else chips.insertAdjacentHTML('beforeend', hubChip(id));
+  $('#hubcount').textContent = hubCountText(pickedHubs().length);
+  hubTimes();
+  return !had;
 }
 
 const guestEmails = e => [...new Set(String(e.extra || '').split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))];
@@ -1633,6 +1666,12 @@ const A = {
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
   attPage: d => { S.ui.aupto = d.d || ''; render(); },
+  hubPick: (d, ev) => {
+    const added = toggleHub(d.id), q = $('#ef-hubsearch');
+    if (ev?.target.closest('#hubopts')) { if (added) q.value = ''; hubOptions(); q.focus(); } // picked from the list: keep it open for more
+    else if ($('#hubopts') && !$('#hubopts').hidden) hubOptions();
+  },
+  hubToggle: () => { const box = $('#hubopts'); if (box.hidden) { hubOptions(); $('#ef-hubsearch').focus(); } else hubOptions(false); },
   efUnstage: d => { EFUP.splice(+d.i, 1); showUploads(); },
   copyLink: d => navigator.clipboard.writeText(shareUrl(d.t)).then(() => toast('Link copied. Anyone with it can open the file while it’s attached to the event.'), () => toast(shareUrl(d.t))),
   msort: d => {
@@ -1794,6 +1833,7 @@ const CHANGES = {
 
 /* ---------- Events ---------- */
 document.addEventListener('click', e => {
+  if ($('#hubopts') && !$('#hubopts').hidden && !e.target.closest('.combo')) hubOptions(false); // clicked away from the hub list
   const a = e.target.closest('[data-act]');
   if (a) { e.preventDefault(); A[a.dataset.act]?.(a.dataset, e); return; }
   const g = e.target.closest('[data-go]');
@@ -1801,14 +1841,23 @@ document.addEventListener('click', e => {
   if (e.target.closest('#side a')) document.body.classList.remove('menu');
 });
 document.addEventListener('keydown', e => {
+  if (e.target.id === 'ef-hubsearch') { // the hub picker: arrows move through the list, Enter picks, Escape closes it
+    const box = $('#hubopts'), n = box.querySelectorAll('[data-act=hubPick]').length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (box.hidden) hubActive = -1; hubActive = n ? (hubActive + (e.key === 'ArrowDown' ? 1 : n - 1) + (hubActive < 0 && e.key === 'ArrowUp' ? 1 : 0)) % n : -1; hubOptions(); }
+    else if (e.key === 'Enter') { e.preventDefault(); const li = box.hidden ? null : box.querySelectorAll('[data-act=hubPick]')[hubActive < 0 && n === 1 ? 0 : hubActive]; if (li) li.click(); } // never submits the event form
+    else if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); e.stopPropagation(); hubOptions(false); }
+    return;
+  }
   if (e.key === 'Enter' && e.target.matches('[data-go]')) location.hash = e.target.dataset.go;
   if (e.key === 'Escape') document.body.classList.remove('menu');
 });
+document.addEventListener('focusin', e => { if (e.target.id === 'ef-hubsearch') hubOptions(); });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.input) { S.ui[t.dataset.input] = t.value; render(); }
   if (t.form === dform && $('#tk-prev')) taskPreview();
   if (t.form === dform && $('.hubtz')) hubTimes();
+  if (t.id === 'ef-hubsearch') { hubActive = t.value.trim() ? 0 : -1; hubOptions(); }
   if (t.dataset.filter) { const q = t.value.toLowerCase(); document.querySelectorAll(t.dataset.filter + ' label').forEach(l => { l.hidden = !l.dataset.name.includes(q); }); }
   if (t.dataset.live) { S.hub.theme = { ...S.hub.theme, name: 'Custom', [t.dataset.live]: t.value }; applyTheme(); }
 });
@@ -1817,7 +1866,6 @@ document.addEventListener('change', e => {
   if (t.dataset.change) CHANGES[t.dataset.change]?.(t);
   if (t.dataset.live) { saveHub({ theme: S.hub.theme }); render(); }
   if (t.form === dform && $('#tk-prev')) taskPreview();
-  if (t.name === 'hubs') { const n = dform.querySelectorAll('input[name=hubs]:checked').length; $('#hubcount').textContent = n ? n + ' selected' : 'None selected'; }
   if (t.id === 'impfile' && t.files[0]) readSheet(t.files[0]);
   if (t.id === 'coverUp' && t.files[0]) {
     toast('Preparing photo…');
