@@ -1042,9 +1042,9 @@ function eventForm(id, preset = {}) {
     <div class="hubpick"><div class="pickhead"><b>Invite other hubs</b> <span class="mute" id="hubcount">${hubCountText(e.hubs.length)}</span></div>
       ${S.hubDirectory.length ? `<div class="combo"><input id="ef-hubsearch" type="text" role="combobox" aria-expanded="false" aria-controls="hubopts" aria-autocomplete="list" autocomplete="off" placeholder="Type a hub, city or country, or open the list" aria-label="Find a hub to invite">
         <button type="button" class="combobtn" data-act="hubToggle" aria-label="Show all hubs" tabindex="-1">${svg('chevron')}</button>
-        <ul class="comboopts" id="hubopts" role="listbox" aria-label="Hubs" hidden></ul></div>` : ''}
+        <ul class="comboopts" id="hubopts" role="listbox" aria-label="Hubs" hidden></ul></div>` : `<div class="combo"><input type="text" disabled placeholder="No other hubs on Hubkeeper yet" aria-label="Find a hub to invite"></div>`}
       <div class="chips hubchips" id="hubchips">${e.hubs.map(hubChip).join('')}</div>
-      <p class="note">${S.hubDirectory.length ? `Any of the ${S.hubDirectory.length} hub${S.hubDirectory.length === 1 ? '' : 's'} signed up on Hubkeeper. The tags show this event’s time where each hub is.` : 'No other hubs have signed up yet.'}</p></div>
+      <p class="note">${S.hubDirectory.length ? `Any of the ${S.hubDirectory.length} hub${S.hubDirectory.length === 1 ? '' : 's'} signed up on Hubkeeper. The tags show this event’s time where each hub is.` : 'Once other hubs sign up and are approved, you’ll be able to pick them here.'}</p></div>
     <label>Other guests (optional)<input id="ef-extra" name="extra" value="${esc(e.extra)}" placeholder="Emails, separated by commas, e.g. a guest speaker"></label>
     <label>Description<textarea id="ef-notes" name="notes">${esc(e.notes)}</textarea></label>
     ${eventFilesField(e)}
