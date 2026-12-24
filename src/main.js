@@ -1242,7 +1242,13 @@ async function googleDone({ credential }) {
   location.hash = 'home'; boot();
 }
 
-function authError(id, err) { const el = $(id); if (el) el.textContent = err.message || String(err); else toast(err.message || String(err)); }
+// Supabase answers 504 when the email (confirmation or reset link) couldn't be handed to the mail service in time
+function authError(id, err) {
+  let m = err?.message ?? String(err ?? '');
+  if (err && (err.status === 504 || /\b50[234]\b|timed? ?out/i.test(m))) m = 'The confirmation email couldn’t be sent just now, so please wait a few minutes and try again. If an email does arrive, use its link instead.';
+  else if (/failed to fetch|network/i.test(m)) m = 'Couldn’t reach Hubkeeper. Check your connection and try again.';
+  const el = $(id); if (el) el.textContent = m; else if (m) toast(m);
+}
 const here = () => location.origin + location.pathname;
 async function google() {
   // With Google's own button set up, the redirect to Supabase's address isn't registered with Google
