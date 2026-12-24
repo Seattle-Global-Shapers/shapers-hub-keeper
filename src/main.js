@@ -109,8 +109,14 @@ const myFolder = f => !S.lead || (f && f.project && S.lead.projects.includes(f.p
 
 /* ---------- Saving ---------- */
 // Run a database write. Pages have already updated, so on failure say so and reload what's really saved.
+// A change saved in the background. If it deleted something, the message offers Undo.
+const isId = x => typeof x === 'string' && /^[0-9a-f-]{36}$/.test(x);
 function save(fn, done) {
-  return Promise.resolve().then(fn).then(() => { if (done) toast(done); }).catch(err => {
+  return Promise.resolve().then(fn).then(r => {
+    const undo = isId(r) ? r : isId(r?.trash) ? r.trash : null;
+    if (undo) S.trash = undefined;
+    if (done) toast(done, undo);
+  }).catch(err => {
     console.error(err);
     toast(`Couldn’t save that change (${err.message || 'connection problem'}). Showing what’s saved.`);
     return boot();
@@ -354,11 +360,26 @@ function render() {
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
 }
-function toast(msg) {
+function toast(msg, undo) {
   const t = $('#toast'), host = dlg.open ? dlg : document.body; // inside an open dialog so it isn't hidden behind it
   if (t.parentNode !== host) host.append(t);
-  t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 3600);
+  t.innerHTML = esc(msg) + (undo ? ` <button type="button" class="undo" data-act="undo" data-id="${esc(undo)}">Undo</button>` : '');
+  t.classList.toggle('acts', !!undo); t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), undo ? 10000 : 3600);
+}
+
+// Put back something from Recently deleted. Upcoming one-off events that were in Google Calendar are
+// sent again (guests get a new invitation); repeating ones aren't, so guests don't get one per date.
+async function restoreItem(id) {
+  $('#toast').classList.remove('show');
+  try {
+    const r = await db.restoreTrash(id);
+    let sent = 0;
+    for (const e of S.hub.google ? (r.google || []).filter(e => !e.series) : []) { try { await db.google('event', { eventId: e.id, meet: e.meet }); sent++; } catch (err) { console.error(err); } }
+    const series = (r.google || []).some(e => e.series);
+    S.trash = undefined; await boot();
+    toast(`Brought back${sent ? ' and sent to Google Calendar again' : ''}.${series ? ' Repeating events aren’t sent to Google Calendar again: save one to send its invite.' : ''}`);
+  } catch (err) { toast(err.message || 'That couldn’t be brought back. Try again.'); }
 }
 
 /* ---------- Dialog ---------- */
@@ -818,6 +839,7 @@ VIEWS.account = () => {
       <p class="note" style="margin-bottom:12px">${h.google ? `Emails are sent from ${esc(h.google)}` : 'Emails are sent from your hub’s Gmail once Google is connected (above)'}, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
       ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${S.notif[k] ? ' checked' : ''}>${l}</label>`).join('')}
 </section>
+    ${trashPanel()}
     <section class="panel"><h2>Security and handover</h2>
       <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
       <p class="note" style="margin:12px 0">When leadership changes: pass on the hub email login and its backup codes, change the password, then sign out all devices so last year’s team is logged out.</p>
@@ -825,11 +847,49 @@ VIEWS.account = () => {
   </div></div>`;
 };
 
+// Recently deleted: anything deleted in the last 30 days, with everything that went with it
+const TRASH_KINDS = { member: 'Member', project: 'Project', task: 'Task', event: 'Event', folder: 'Folder', file: 'File' };
+function trashPanel() {
+  if (S.trash === undefined) { S.trash = 'loading'; db.loadTrash().then(t => { S.trash = t; render(); }); }
+  if (S.trash === null) return ''; // the database update for it hasn't been run yet
+  const list = Array.isArray(S.trash) ? S.trash : [];
+  const left = x => Math.max(1, 30 - Math.floor((Date.now() - Date.parse(x.deleted_at)) / 86400000));
+  return `<section class="panel" id="recently-deleted"><h2>Recently deleted</h2>
+    <p class="note" style="margin-bottom:12px">Deleted members, projects, tasks, events, folders and files stay here for 30 days, with everything that went with them (attendance, tasks, files…). Then they’re deleted for good.</p>
+    ${S.trash === 'loading' ? '<p class="mute">Loading…</p>' : list.length ? `<ul class="trashlist">${list.map(x => `<li>
+      <span class="grow"><b>${esc(x.label)}</b><small class="mute">${TRASH_KINDS[x.kind] || ''} · deleted ${fmt(x.deleted_at.slice(0, 10))} · ${left(x)} day${left(x) === 1 ? '' : 's'} left</small></span>
+      <button class="btn ghost" data-act="restoreTrash" data-id="${esc(x.id)}">Restore</button>
+      <button class="icon" data-act="forgetTrash" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.label)} for good" title="Delete for good">${svg('trash')}</button></li>`).join('')}</ul>`
+      : '<p class="mute">Nothing deleted in the last 30 days.</p>'}</section>`;
+}
+
+// Nightly backups of the whole database, kept in the private file storage. Admins see when they ran, not what's in them.
+const when = ts => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+function backupPanel() {
+  const b = S.backups;
+  if (b === undefined) return '';
+  const last = b?.[0], stale = last && Date.now() - Date.parse(last.made_at) > 36 * 3600000;
+  return `<section class="panel" style="grid-column:1/-1"><h2>Backups</h2>
+    ${b === null ? '<p class="note">Backups aren’t set up yet: run the database update for them (see the README).</p>'
+    : last ? `<p>Last backup: <b>${when(last.made_at)}</b> (${size(last.size)}). ${b.length} kept: every day for the last 14 days, and one a month for a year.</p>
+      ${stale ? '<p class="note warn">No backup in the last day and a half. Check the nightly job in Supabase (see the README).</p>' : ''}`
+    : '<p class="note">No backup yet. The first one runs tonight at 02:40 UTC, or start one now.</p>'}
+    <p class="note" style="margin:8px 0 14px">A full copy of every hub’s data goes into Hubkeeper’s private file storage each night. Admins can bring back a hub’s missing records from a backup without seeing them.</p>
+    <div class="bar" style="margin:0"><button class="btn ghost" data-act="backupNow"${b === null ? ' disabled' : ''}>Back up now</button>
+      <button class="btn ghost" data-act="restoreHubForm"${b?.length ? '' : ' disabled'}>Restore a hub…</button></div></section>`;
+}
+const TABLE_NAMES = { hubs: ['hub’s details', 'hub’s details'], members: ['member', 'members'], projects: ['project', 'projects'], project_team: ['project team place', 'project team places'],
+  project_history: ['project status change', 'project status changes'], tasks: ['task', 'tasks'], task_assignees: ['task assignment', 'task assignments'], folders: ['folder', 'folders'],
+  files: ['file', 'files'], events: ['event', 'events'], event_people: ['attendance or invitation record', 'attendance and invitation records'], event_hubs: ['hub invitation', 'hub invitations'],
+  event_files: ['event attachment', 'event attachments'], conversations: ['conversation', 'conversations'], conversation_reads: ['read marker', 'read markers'], messages: ['message', 'messages'] };
+const tableCount = (t, n) => t === 'hubs' ? 'the hub’s details' : `${n} ${(TABLE_NAMES[t] || [t, t])[n === 1 ? 0 : 1]}`;
+
 VIEWS.admin = () => `<div class="cols">
   <section class="panel" style="grid-column:1/-1"><h2>Hubs waiting for approval</h2>
     ${S.pending.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Hub</th><th>Location</th><th>Hub email</th><th>Requested</th><th><span class="mute">Decision</span></th></tr></thead><tbody>
     ${S.pending.map(p => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.city)}, ${esc(p.country)}</td><td>${esc(p.email)}</td><td>${fmt(p.date)}</td><td><span class="bar" style="margin:0;flex-wrap:nowrap"><button class="btn" data-act="approve" data-id="${p.id}">Approve</button><button class="btn ghost danger" data-act="decline" data-id="${p.id}">Decline</button></span></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="mute">No requests waiting.</p>'}</section>
+  ${backupPanel()}
   <section class="panel"><h2>Hubs on the platform</h2><p class="big">${S.approvedCount}<small>approved hubs</small></p></section>
   <section class="panel"><h2>Global admins</h2><div class="li"><span class="av">You</span><span class="t"><b>You</b><small>Can approve hubs and post announcements. Cannot see inside hubs’ data.</small></span></div>
     <p class="note" style="margin-top:10px">Admins are added in the database (see the README).</p></section>
@@ -1598,12 +1658,12 @@ const A = {
     db.sb.auth.signOut().finally(() => { location.hash = e ? 'lead-' + encodeURIComponent(e) : 'lead'; boot(); }); },
   notLead: () => { localStorage.removeItem(LEADFLOW); boot(); },
   memberForm: d => memberForm(d.id),
-  delMember: d => confirmBox('Remove member?', `${esc(name(d.id))} will be removed from the hub, its projects and attendance records. This can’t be undone.`, 'Remove', () => {
-    save(() => db.deleteMember(d.id));
+  delMember: d => confirmBox('Remove member?', `${esc(name(d.id))} will be removed from the hub, its projects and attendance records. You can bring them back from Recently deleted on the Account page for 30 days.`, 'Remove', () => {
+    save(() => db.deleteMember(d.id), 'Member removed');
     S.members = S.members.filter(m => m.id !== d.id);
     S.projects.forEach(p => { p.team = p.team.filter(x => x !== d.id); });
     S.events.forEach(e => { e.guests = e.guests.filter(x => x !== d.id); delete e.resp[d.id]; if (e.att) delete e.att[d.id]; });
-    location.hash = 'members'; toast('Member removed');
+    location.hash = 'members';
   }),
   att: d => {
     const e = evt(d.e); const order = ['present', 'absent', 'excused'];
@@ -1614,15 +1674,39 @@ const A = {
     if (d.reopen) { render(); viewEvent(d.e); } else render();
   },
   projectForm: d => projectForm(d.id),
-  delProject: d => confirmBox('Delete project?', `“${esc(proj(d.id).name)}” and its tasks will be deleted. Meetings stay on the calendar.`, 'Delete', () => {
-    save(() => db.deleteProject(d.id));
+  delProject: d => confirmBox('Delete project?', `“${esc(proj(d.id).name)}” and its tasks will be deleted. Meetings stay on the calendar. You can bring it back from Recently deleted on the Account page for 30 days.`, 'Delete', () => {
+    save(() => db.deleteProject(d.id), 'Project deleted');
     S.projects = S.projects.filter(p => p.id !== d.id); S.events.forEach(e => { if (e.project === d.id) e.project = ''; });
-    location.hash = 'projects'; toast('Project deleted');
+    location.hash = 'projects';
   }),
-  delTask: d => { const p = proj(d.p); p.tasks = p.tasks.filter(t => t.id !== d.t); render(); save(() => db.deleteTask(d.t)); },
+  delTask: d => { const p = proj(d.p); p.tasks = p.tasks.filter(t => t.id !== d.t); render(); save(() => db.deleteTask(d.t), 'Task deleted'); },
   eventForm: d => { if (S.auth) eventForm(null, { date: d.date, project: d.project }); },
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
+  undo: d => restoreItem(d.id),
+  backupNow: async () => {
+    toast('Backing up…');
+    try { const r = await db.files('backupNow'); Object.assign(S, await db.loadAdmin()); render(); toast(`Backup made (${size(r.size)})`); }
+    catch (err) { toast(err.message); }
+  },
+  restoreHubForm: async () => {
+    const hubs = await db.sb.rpc('hub_directory').then(r => r.data || []);
+    open('Restore a hub from a backup', `<p>This adds back whatever the hub had in that backup and is missing now, such as members, events and attendance deleted by mistake. Nothing the hub has now is changed or removed. You’ll only see how many records came back.</p>
+      <label>Hub<select name="hub" required>${opts([['', 'Choose a hub'], ...hubs.map(h => [h.id, h.name])], '')}</select></label>
+      <label>Backup<select name="key">${opts(S.backups.map(b => [b.key, when(b.made_at)]), S.backups[0].key)}</select></label>
+      <p class="note">Events come back without their Google Calendar invitations. Files come back only if they’re still in storage (deleted files are kept 30 days).</p>`,
+      { ok: 'Restore', cb: fd => {
+        const hubId = fd.get('hub'); if (!hubId) return false;
+        toast('Restoring…');
+        db.files('restoreHub', { hubId, key: fd.get('key') }).then(r => {
+          const parts = Object.entries(r.added || {}).map(([t, n]) => tableCount(t, n));
+          toast(parts.length ? `Brought back ${parts.join(', ')}.${r.skipped ? ` ${r.skipped} couldn’t be.` : ''}` : 'Nothing was missing, so nothing changed.');
+        }).catch(err => toast(err.message));
+      } });
+  },
+  restoreTrash: d => restoreItem(d.id),
+  forgetTrash: d => { const x = (S.trash || []).find(t => t.id === d.id);
+    confirmBox('Delete for good?', `“${esc(x.label)}” will be deleted for good. This can’t be undone.`, 'Delete for good', () => { S.trash = S.trash.filter(t => t !== x); render(); save(() => db.forgetTrash(d.id), 'Deleted for good'); }); },
   delEvent: d => { const ev = evt(d.id), g = ev.gid && S.hub.google; dlg.close();
     if (ev.series) {
       const later = S.events.filter(x => x.series === ev.series && x.date >= ev.date), lg = S.hub.google && later.some(x => x.gid);
@@ -1632,13 +1716,13 @@ const A = {
         <p class="note">Earlier dates and their attendance stay.${g || lg ? ' Google Calendar tells guests about the cancellation.' : ''}</p>`, { ok: 'Delete', danger: true, cb: fd => {
           const ids = fd.get('which') === 'later' ? later.map(x => x.id) : [ev.id];
           save(async () => {
-            if (ids.length > 1) { if (lg) await db.google('deleteSeries', { eventId: ev.id }); await db.deleteEvents(ids); }
-            else { if (g) await db.google('deleteEvent', { eventId: ev.id }); await db.deleteEvent(ev.id); }
+            if (ids.length > 1) { if (lg) await db.google('deleteSeries', { eventId: ev.id }); return db.deleteEvents(ids); }
+            else { if (g) await db.google('deleteEvent', { eventId: ev.id }); return db.deleteEvent(ev.id); }
           }, ids.length > 1 ? `${ids.length} dates deleted` : 'Event deleted');
           S.events = S.events.filter(x => !ids.includes(x.id));
         } });
     }
-    confirmBox('Delete event?', `“${esc(ev.title)}” will be deleted${g ? ', removed from Google Calendar, and guests will be told it’s cancelled' : ''}.`, 'Delete event', () => { save(async () => { if (g) await db.google('deleteEvent', { eventId: d.id }); await db.deleteEvent(d.id); }, 'Event deleted'); S.events = S.events.filter(e => e.id !== d.id); render(); }); },
+    confirmBox('Delete event?', `“${esc(ev.title)}” will be deleted${g ? ', removed from Google Calendar, and guests will be told it’s cancelled' : ''}.`, 'Delete event', () => { save(async () => { if (g) await db.google('deleteEvent', { eventId: d.id }); return db.deleteEvent(d.id); }, 'Event deleted'); S.events = S.events.filter(e => e.id !== d.id); render(); }); },
   gConnect: async () => {
     try { await loadGsi(); } catch { return toast('Couldn’t load Google’s sign-in. Check your connection and try again.'); }
     window.google.accounts.oauth2.initCodeClient({
@@ -1704,9 +1788,9 @@ const A = {
   },
   folderDelete: d => {
     const fo = S.folders.find(x => x.id === d.id), n = fo.files.length;
-    confirmBox('Delete folder?', n ? `“${esc(fo.name)}” and the ${n === 1 ? 'file' : `${n} files`} in it will be deleted for everyone in the hub. This can’t be undone.` : `“${esc(fo.name)}” will be deleted.`, 'Delete', () => {
+    confirmBox('Delete folder?', n ? `“${esc(fo.name)}” and the ${n === 1 ? 'file' : `${n} files`} in it will be deleted for everyone in the hub. You can bring it back from Recently deleted on the Account page for 30 days.` : `“${esc(fo.name)}” will be deleted.`, 'Delete', () => {
       db.files('deleteFolder', { folderId: fo.id })
-        .then(() => { S.folders = S.folders.filter(x => x !== fo); S.ui.folder = 'all'; render(); toast('Folder deleted'); })
+        .then(r => { S.folders = S.folders.filter(x => x !== fo); S.ui.folder = 'all'; S.trash = undefined; render(); toast('Folder deleted', r?.trash); })
         .catch(err => toast(err.message));
     });
   },

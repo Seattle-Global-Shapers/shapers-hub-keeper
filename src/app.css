@@ -413,3 +413,12 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .hubchip{flex-wrap:wrap;row-gap:2px;padding-right:4px}
 .chipx{border:0;background:none;font-size:18px;line-height:1;width:26px;height:26px;border-radius:99px;cursor:pointer;color:var(--mute)}
 .chipx:hover{background:var(--pale);color:var(--ink)}
+/* Undo in the message at the bottom, and Recently deleted */
+#toast.acts{pointer-events:auto}
+#toast .undo{background:none;border:0;color:inherit;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;margin-left:12px;padding:2px 4px;cursor:pointer}
+.trashlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.trashlist li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.trashlist li:first-child{border-top:0}
+.trashlist b{display:block;font-weight:600}.trashlist small{display:block}
+.trashlist .btn{padding:6px 14px;font-size:14px}
+.note.warn{color:var(--bad);font-weight:600}

@@ -59,6 +59,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Notification emails from the hub's Gmail, daily task reminders | Working once a hub connects Google |
 | File uploads (Cloudflare R2) | Working once R2 is set up (see "File storage" below) |
 | Project leads with their own sign-in | Working (see "Project leads" below) |
+| Recently deleted (Undo, and restore for 30 days) | Working once its database update is run (see "Recently deleted and backups" below) |
+| Nightly backups to R2, restore a hub from the Global admin page | Working once set up (see "Recently deleted and backups" below) |
 
 Until Google verifies the Calendar and Gmail permissions, connecting shows an "unverified app"
 warning that can be clicked through (see "Google Calendar and Gmail" below).
@@ -226,6 +228,35 @@ cost nothing here. Other hubs keep using R2. Agreed details:
   Drive" button so a hub can add files already in its Drive.
 - If a hub disconnects Google, its files stay in its Drive and the page asks it to reconnect.
 - Check whether adding `drive.file` to the verified app needs another Google review.
+
+## Recently deleted and backups
+
+**Recently deleted.** Deleting a member, project, task, event, folder or file keeps a copy for 30 days,
+with everything that went with it (attendance, team places, tasks, files in a folder, and links such as
+a project's lead). Every delete shows "Undo", and the Account page lists what was deleted with
+**Restore** and **Delete for good**. A project lead gets Undo for their own deletes. Restored upcoming
+events are sent to Google Calendar again (guests get a new invitation), except repeating ones, which
+come back in Hubkeeper only. Stored files stay in R2 until their 30 days are up.
+
+**Backups.** Each night at 02:40 UTC the database job empties Recently deleted of anything over 30
+days old and asks the `files` function to remove those stored files and back up the whole database
+into the R2 bucket (`backups/…json.gz`). It keeps every backup from the last 14 days and the first
+of each month for a year. Backups hold every table and the accounts, but not passwords or Google
+connections, so after a full restore people reset their password (or use Google) and hubs reconnect
+Google. The Global admin page shows when the last backup ran, has **Back up now**, and
+**Restore a hub…**, which adds back whatever a hub had in a chosen backup and is missing now. It never
+changes or removes anything, and the admin only sees how many records came back.
+
+Setting it up:
+1. Run `supabase/migrations/20261231000000_recently_deleted_backups.sql` in the SQL editor.
+2. Paste the new `supabase/functions/files/index.ts` into the `files` function and deploy it.
+3. The nightly job uses the same two Vault entries as the task reminders (`hubkeeper_function_url`
+   and `hubkeeper_cron_secret`, see "Google Calendar and Gmail"), and the `files` function needs the
+   same `CRON_SECRET` secret as `google`. Secrets are shared by all functions, so nothing new to add.
+4. Check the Global admin page the next day: it warns if no backup has run for a day and a half.
+
+A full restore of everything (for example into a new Supabase project) is done by hand from a
+backup file: download it from the R2 bucket in Cloudflare.
 
 ## Project leads
 

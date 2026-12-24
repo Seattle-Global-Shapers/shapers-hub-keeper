@@ -3,9 +3,9 @@
 Improvements agreed on 24 December 2026, most important first. Tick them off as they ship.
 
 ## Protecting hubs' data
-- [ ] **1. Backups.** Supabase's free plan has no backups we can restore from, so Hubkeeper makes its own.
+- [x] **1. Backups.** Supabase's free plan has no backups we can restore from, so Hubkeeper makes its own.
 - [ ] **2. Export.** A "Download as spreadsheet" button for members, attendance, projects and events.
-- [ ] **3. Undo and a recycle bin.** Deleted things can be brought back for 30 days, instead of being gone after one confirmation.
+- [x] **3. Undo and a recycle bin.** Deleted things can be brought back for 30 days, instead of being gone after one confirmation.
 
 ## Usability
 - [ ] **4. Search across the app.** One box that finds members, projects, events and files.

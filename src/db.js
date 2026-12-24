@@ -124,7 +124,23 @@ export async function loadConversations(hubId, dir) {
 /* ---------- Writes ---------- */
 
 export const upsertMembers = (list, hubId) => sb.from('members').upsert(list.map(m => memberIn(m, hubId))).then(must);
-export const deleteMember = id => sb.from('members').delete().eq('id', id).then(must);
+// Deleting keeps a copy in Recently deleted for 30 days, and returns its id (for Undo).
+// Until the database has Recently deleted, it deletes outright and returns null.
+async function trashDelete(kind, ids, table) {
+  const { data, error } = await sb.rpc('trash_delete', { p_kind: kind, p_ids: ids });
+  if (!error) return data;
+  if (error.code !== 'PGRST202') throw error;
+  must(await sb.from(table).delete().in('id', ids));
+  return null;
+}
+export const deleteMember = id => trashDelete('member', [id], 'members');
+export async function loadTrash() {
+  const { data, error } = await sb.from('trash').select('id, kind, label, deleted_at, deleted_by').order('deleted_at', { ascending: false }).limit(200);
+  if (error) return null; // not set up yet
+  return data;
+}
+export const restoreTrash = id => sb.rpc('trash_restore', { p_id: id }).then(must);
+export const forgetTrash = id => sb.rpc('trash_forget', { p_id: id }).then(must);
 export const ageOutMine = () => sb.rpc('age_out_my_members').then(must);
 
 export async function saveProject(p, hubId) {
@@ -134,7 +150,7 @@ export async function saveProject(p, hubId) {
   if (team.length) must(await sb.from('project_team').upsert(team.map(m => ({ project_id: p.id, member_id: m, hub_id: hubId })), { ignoreDuplicates: true }));
 }
 export const setProjectStatus = (id, status) => sb.from('projects').update({ status }).eq('id', id).then(must);
-export const deleteProject = id => sb.from('projects').delete().eq('id', id).then(must);
+export const deleteProject = id => trashDelete('project', [id], 'projects');
 
 export async function saveTask(t, projectId, hubId) {
   // owner_id keeps the first assignee, for older versions of the app
@@ -146,7 +162,7 @@ export async function saveTask(t, projectId, hubId) {
   must(gone);
   if (t.owners.length) must(await sb.from('task_assignees').upsert(t.owners.map(m => ({ task_id: t.id, member_id: m, hub_id: hubId })), { onConflict: 'task_id,member_id', ignoreDuplicates: true }));
 }
-export const deleteTask = id => sb.from('tasks').delete().eq('id', id).then(must);
+export const deleteTask = id => trashDelete('task', [id], 'tasks');
 
 export async function saveEvent(e, hubId) {
   must(await sb.from('events').upsert({
@@ -211,8 +227,8 @@ export async function setEventFiles(eventId, fileIds, hubId) {
   must(await sb.from('event_files').delete().eq('event_id', eventId).not('file_id', 'in', `(${fileIds.join(',') || '00000000-0000-0000-0000-000000000000'})`));
   if (fileIds.length) must(await sb.from('event_files').upsert(fileIds.map(f => ({ event_id: eventId, file_id: f, hub_id: hubId })), { onConflict: 'event_id,file_id', ignoreDuplicates: true }));
 }
-export const deleteEvents = ids => sb.from('events').delete().in('id', ids).then(must);
-export const deleteEvent = id => sb.from('events').delete().eq('id', id).then(must);
+export const deleteEvents = ids => trashDelete('event', ids, 'events');
+export const deleteEvent = id => trashDelete('event', [id], 'events');
 
 export const renameFolder = (id, name) => sb.from('folders').update({ name }).eq('id', id).then(must);
 export const createFolder = (f, hubId, position) => sb.from('folders').insert({ id: f.id, hub_id: hubId, name: f.name, position }).then(must);
@@ -232,6 +248,7 @@ export async function loadAdmin() {
     sb.from('hubs').select('id,name,city,country,email,created_at').eq('status', 'pending').order('created_at'),
     sb.from('hubs').select('id', { count: 'exact', head: true }).eq('status', 'approved')
   ]);
-  return { pending: must(pending).map(h => ({ ...h, date: h.created_at.slice(0, 10) })), approvedCount: approved.count ?? 0 };
+  const backups = await sb.from('backups').select('key, made_at, size').order('made_at', { ascending: false });
+  return { pending: must(pending).map(h => ({ ...h, date: h.created_at.slice(0, 10) })), approvedCount: approved.count ?? 0, backups: backups.error ? null : backups.data };
 }
 export const reviewHub = (id, approve) => sb.rpc('review_hub', { p_hub: id, p_approve: approve }).then(must);

@@ -37,7 +37,7 @@ const must = <T>({ data, error }: { data: T; error: unknown }) => { if (error) t
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
 
 // A hub account, or a project lead (who can open some folders and add files only to their projects' folders)
-type Hub = { id: string; lead?: { read: string[]; write: string[] } };
+type Hub = { id: string; user: string; lead?: { read: string[]; write: string[] } };
 type FileRow = { id: string; hub_id: string; folder_id: string; name: string; size: number; storage_key: string; content_type: string; uploaded: boolean; created_at: string; share_token?: string };
 
 // A link that works for a few minutes, signed with the storage keys
@@ -120,21 +120,34 @@ async function sharedFile(token: string, download: boolean) {
   return { name: f.name, url: await fileLink(f, download) };
 }
 
+// Deleting goes to Recently deleted: the stored file stays for 30 days, so it can be brought back.
+// The nightly run removes it from storage after that.
+async function toTrash(hub: Hub, kind: string, id: string): Promise<string | null> {
+  const { data, error } = await db.rpc('trash_delete', { p_kind: kind, p_ids: [id], p_hub: hub.id, p_by: hub.user });
+  if (!error) return data as string | null;
+  if (error.code !== 'PGRST202') throw error;
+  return 'unavailable'; // the database update for Recently deleted hasn't been run yet
+}
+
 async function deleteFile(hub: Hub, id: string) {
   const f = await ownFile(hub, id);
+  const trash = await toTrash(hub, 'file', id);
+  if (trash !== 'unavailable') return { trash };
   const r = await removeObject(f.storage_key);
   if (!r.ok && r.status !== 404) throw new Problem('The file couldn’t be deleted. Try again.', 502);
   must(await db.from('files').delete().eq('id', id));
   return {};
 }
 
-// A folder and everything in it. Stored files go first, so nothing is left behind in storage.
+// A folder and everything in it
 async function deleteFolder(hub: Hub, folderId: string) {
   if (hub.lead) throw new Problem('Only the hub’s leadership can delete folders.', 403);
   const folder = must(await db.from('folders').select('id, project_id').eq('id', folderId).eq('hub_id', hub.id).maybeSingle()) as { id: string; project_id: string | null } | null;
   if (!folder) throw new Problem('That folder wasn’t found.', 404);
   if (folder.project_id) throw new Problem('This is a project’s own folder, so it stays while the project exists. Delete the project first, or keep the folder.', 409);
   const files = must(await db.from('files').select('id, storage_key').eq('folder_id', folderId).eq('hub_id', hub.id)) as FileRow[];
+  const trash = await toTrash(hub, 'folder', folderId);
+  if (trash !== 'unavailable') return { deleted: files.length, trash };
   for (const f of files) {
     if (!f.storage_key?.startsWith(hub.id + '/')) continue;
     const r = await removeObject(f.storage_key);
@@ -150,13 +163,81 @@ async function callerHub(req: Request): Promise<Hub> {
   const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
   if (error || !data?.user) throw new Problem('Please sign in again.', 401);
   const hub = must(await db.from('hubs').select('id').eq('user_id', data.user.id).eq('status', 'approved').maybeSingle()) as Hub | null;
-  if (hub) return hub;
+  if (hub) return { ...hub, user: data.user.id };
   // Not a hub account: maybe a project lead. Ask the database as them, so its own rules decide.
   const asUser = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY') || serverKey(), { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
   const info = must(await asUser.rpc('lead_info')) as { hub_id?: string } | null;
   if (!info?.hub_id) throw new Problem('Only approved hubs and project leads can store files.', 403);
   const [write, read] = await Promise.all([true, false].map(w => asUser.rpc('lead_folder_ids', { p_write: w }).then(must))) as string[][];
-  return { id: info.hub_id, lead: { write: write.map(String), read: read.map(String) } };
+  return { id: info.hub_id, user: data.user.id, lead: { write: write.map(String), read: read.map(String) } };
+}
+
+/* ---------- Nightly: clear old deleted files, and back up the database ---------- */
+const KEEP_DAILY = 14, KEEP_MONTHLY = 12;
+
+// Stored files whose 30 days in Recently deleted are up
+async function purgeStorage() {
+  const keys = must(await db.from('storage_purge').select('storage_key').limit(1000)) as { storage_key: string }[];
+  let removed = 0;
+  for (const { storage_key } of keys) {
+    const r = await removeObject(storage_key);
+    if (r.ok || r.status === 404) { must(await db.from('storage_purge').delete().eq('storage_key', storage_key)); removed++; }
+  }
+  return removed;
+}
+
+// The whole database, compressed, into the private bucket under backups/. Keeps the last 14 days,
+// and the first backup of each month for a year.
+async function backup() {
+  const dump = must(await db.rpc('backup_dump')) as Record<string, unknown>;
+  const gz = new Uint8Array(await new Response(new Blob([JSON.stringify(dump)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const now = new Date(), key = `backups/${now.toISOString().replace(/:/g, '-')}.json.gz`; // e.g. backups/2027-01-05T02-40-00.123Z.json.gz
+  const r = await r2.fetch(objectUrl(key), { method: 'PUT', body: gz, headers: { 'content-type': 'application/gzip' } });
+  if (!r.ok) throw new Problem(`The backup couldn’t be stored (${r.status}).`, 502);
+  const counts = Object.fromEntries(Object.entries(dump).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, (v as unknown[]).length]));
+  must(await db.from('backups').insert({ key, made_at: now.toISOString(), size: gz.length, counts }));
+
+  const all = must(await db.from('backups').select('key, made_at').order('made_at', { ascending: false })) as { key: string; made_at: string }[];
+  const keep = new Set<string>(), firstOfMonth = new Map<string, string>();
+  for (const b of all) {
+    if (Date.now() - Date.parse(b.made_at) < KEEP_DAILY * 86400000) keep.add(b.key);
+    firstOfMonth.set(b.made_at.slice(0, 7), b.key); // newest first, so the last one set is the month's earliest
+  }
+  [...firstOfMonth.entries()].sort().reverse().slice(0, KEEP_MONTHLY).forEach(([, k]) => keep.add(k));
+  for (const b of all.filter(b => !keep.has(b.key))) {
+    const d = await removeObject(b.key);
+    if (d.ok || d.status === 404) must(await db.from('backups').delete().eq('key', b.key));
+  }
+  return { key, size: gz.length, counts };
+}
+
+/* ---------- Global admins: back up now, and bring back a hub's missing records ---------- */
+async function callerAdmin(req: Request) {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
+  if (error || !data?.user) throw new Problem('Please sign in again.', 401);
+  const a = must(await db.from('admins').select('user_id').eq('user_id', data.user.id).maybeSingle());
+  if (!a) throw new Problem('Only global admins can do that.', 403);
+}
+
+// Adds back whatever the hub had in that backup and is missing now. Nothing is overwritten, and the
+// admin never sees the records: only how many came back. Files come back only if still in storage.
+async function restoreHub(hubId: string, key: string) {
+  const b = must(await db.from('backups').select('key').eq('key', key).maybeSingle());
+  if (!b) throw new Problem('That backup wasn’t found.', 404);
+  const r = await r2.fetch(objectUrl(key));
+  if (!r.ok) throw new Problem('That backup couldn’t be read from storage.', 502);
+  const dump = JSON.parse(await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).text());
+  const files: FileRow[] = (dump.files || []).filter((f: FileRow) => f.hub_id === hubId);
+  const have = new Set((must(await db.from('files').select('id').eq('hub_id', hubId)) as { id: string }[]).map(f => f.id));
+  const stored: FileRow[] = [];
+  for (const f of files) {
+    if (have.has(f.id)) { stored.push(f); continue; }
+    const h = await r2.fetch(objectUrl(f.storage_key), { method: 'HEAD' });
+    if (h.ok) stored.push(f);
+  }
+  const res = must(await db.rpc('restore_hub', { p_hub: hubId, p_data: { ...dump, files: stored } })) as { added: Record<string, number>; skipped: number };
+  return { ...res, filesGone: files.length - stored.length };
 }
 
 Deno.serve(async req => {
@@ -166,6 +247,14 @@ Deno.serve(async req => {
     if (!BUCKET || !env('R2_ACCESS_KEY_ID')) throw new Problem('File storage isn’t set up yet.', 503);
     const body = await req.json().catch(() => ({}));
     if (body.action === 'shared') return reply(await sharedFile(String(body.token || ''), Boolean(body.download)));
+    if (body.action === 'nightly') {
+      const cron = req.headers.get('x-hubkeeper-cron');
+      if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
+      const purged = await purgeStorage();
+      return reply({ purged, backup: await backup() });
+    }
+    if (body.action === 'backupNow') { await callerAdmin(req); const b = await backup(); return reply({ size: b.size }); }
+    if (body.action === 'restoreHub') { await callerAdmin(req); return reply(await restoreHub(String(body.hubId), String(body.key))); }
     const hub = await callerHub(req);
     switch (body.action) {
       case 'upload': return reply(await startUpload(hub, String(body.folderId), String(body.name || ''), Number(body.size), String(body.type || '')));
