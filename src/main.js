@@ -504,7 +504,7 @@ const BOXES = {
     `<ul class="rows">${Object.keys(PSTATUS).map(s => { const n = S.projects.filter(p => p.status === s).length; return `<li class="row"><span>${s}</span><span class="track"><i style="width:${S.projects.length ? n / S.projects.length * 100 : 0}%"></i></span><b>${n}</b></li>`; }).join('')}</ul>` },
   tasks: { title: 'Next tasks', icon: 'check', href: 'projects', body: () => {
     const list = S.projects.flatMap(p => p.tasks.filter(t => !t.done).map(t => ({ ...t, p }))).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 3);
-    return list.map(t => `<div class="li"><span class="t"><b>${esc(t.title)}</b><small>${esc(t.p.name)} · ${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></span></div>`).join('') || '<p class="mute">All tasks done.</p>';
+    return list.map(t => `<div class="li"><span class="t"><b>${esc(t.title)}</b><small>${esc(t.p.name)} · ${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></span></div>`).join('') || '<p class="mute">All tasks done.</p>';
   } },
   docs: { title: 'Recent documents', icon: 'documents', href: 'documents', body: () =>
     S.folders.flatMap(f => f.files.map(x => ({ ...x, folder: f.name }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3)
@@ -606,7 +606,7 @@ VIEWS.member = id => {
   const ps = S.projects.filter(p => p.team.includes(id));
   const hist = past().filter(e => e.att && id in e.att).reverse();
   const a = attStats(id);
-  const tasks = S.projects.flatMap(p => p.tasks.filter(t => t.owner === id && !t.done).map(t => ({ ...t, p })));
+  const tasks = S.projects.flatMap(p => p.tasks.filter(t => t.owners.includes(id) && !t.done).map(t => ({ ...t, p })));
   return `<section class="hello">${av(id, 'xl')}<div class="grow"><h1>${esc(m.name)}</h1><p class="mute">${esc(m.role)}${m.focus ? ' · ' + esc(m.focus) : ''}${m.birthday ? ` · ${ageOf(m.birthday)} years old` : ''}</p><p style="margin-top:8px">${pill(...ageNote(m.birthday, m))}</p></div>
     <label>Activity status<select id="pstatus-${id}" data-change="memberStatus" data-id="${id}">${opts(Object.keys(STATUS), m.status)}</select></label></section>
   <div class="bar"><button class="btn ghost" data-act="memberForm" data-id="${id}">Edit details</button><button class="btn ghost danger" data-act="delMember" data-id="${id}">${svg('trash')}Remove</button></div>
@@ -680,7 +680,7 @@ VIEWS.project = id => {
     <section class="panel" style="grid-column:span 2;min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
       <div class="track" style="margin-bottom:14px"><i style="width:${n ? d / n * 100 : 0}%"></i></div>
       ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''}${ro} aria-label="Done: ${esc(t.title)}">
-        <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(name(t.owner))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
+        <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
         ${can ? `<button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button>` : ''}</div>`).join('') || '<p class="mute">No tasks yet.</p>'}
       ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div>` : ''}</section>
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
@@ -936,34 +936,57 @@ function projectEmail(p) {
   const due = p.due ? `\nDue: ${fmt(p.due, { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
   return `Hi,\n\nYou’ve been added to the team for “${p.name}” at ${S.hub.name}.\n\nLead: ${name(p.lead) || 'not set'}${due}${p.desc ? `\n\nAbout the project:\n${p.desc}` : ''}\n\nQuestions? Just reply to this email.\n${S.hub.name}`;
 }
-function taskEmail(p, t) {
-  const m = mem(t.owner), first = (m?.name || 'there').split(' ')[0];
-  return { subject: `New task: ${t.title || '(task title)'}`, body: `Hi ${first},\n\n${S.hub.name} assigned you a task on the project “${p.name}”:\n\n${t.title || '(task title)'}${t.due ? `\nDue: ${fmt(t.due, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}${t.details ? `\n\nDetails:\n${t.details}` : ''}\n\nQuestions? Just reply to this email.\n${S.hub.name}` };
+// Who a task is for, in a line: "General task", "Ana Lima", "Ana Lima and Ben Cho", "Ana Lima and 2 others"
+const assigned = t => { const n = t.owners.map(name).filter(Boolean); return !n.length ? 'General task' : n.length === 1 ? n[0] : n.length === 2 ? n.join(' and ') : `${n[0]} and ${n.length - 1} others`; };
+function taskEmail(p, t, to) {
+  const first = (mem(to)?.name || 'there').split(' ')[0], others = t.owners.filter(x => x !== to).map(name).filter(Boolean);
+  const also = others.length ? `\n\nAlso on this task: ${others.join(', ')}.` : '';
+  return { subject: `New task: ${t.title || '(task title)'}`, body: `Hi ${first},\n\n${S.hub.name} assigned you a task on the project “${p.name}”:\n\n${t.title || '(task title)'}${t.due ? `\nDue: ${fmt(t.due, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}${t.details ? `\n\nDetails:\n${t.details}` : ''}${also}\n\nQuestions? Just reply to this email.\n${S.hub.name}` };
+}
+// One email per person, each greeted by name
+async function sendTaskEmails(p, t) {
+  const people = t.owners.map(mem).filter(m => m?.email), none = t.owners.length - people.length;
+  if (!people.length) return setTimeout(() => toast('Saved. No email went out: add an email address to their member profile.'), 50);
+  if (!S.hub.google) return setTimeout(() => toast('Saved. Connect Google on the Account page to send emails.'), 50);
+  let sent = 0, err = null;
+  for (const m of people) {
+    const e = taskEmail(p, t, m.id);
+    try { sent += (await db.google('email', { to: [m.id], subject: e.subject, text: e.body })).sent || 0; } catch (x) { err = x; }
+  }
+  const miss = none ? ` (${none} without an email address)` : '';
+  toast(err && !sent ? `Saved, but the email wasn’t sent: ${err.message}` : `Saved and emailed ${sent === 1 ? people.find(Boolean).name : sent + ' people'}${miss}${err ? `. Some emails failed: ${err.message}` : ''}`);
 }
 function taskPreview() {
   const box = $('#tk-prev'); if (!box) return;
   const f = dform.elements, p = proj(box.dataset.p); // use .elements: form.title is the form's own title attribute
-  const t = { title: f.title.value.trim(), details: f.details.value.trim(), owner: f.owner.value, due: f.due.value };
-  const e = taskEmail(p, t), on = f.notify.checked;
+  const t = { title: f.title.value.trim(), details: f.details.value.trim(), owners: [...dform.querySelectorAll('input[name=owners]:checked')].map(x => x.value), due: f.due.value };
+  // Nobody assigned: a general task, so there's no one to email
+  f.notify.disabled = !t.owners.length; $('#tk-who').textContent = t.owners.length ? `${t.owners.length} assigned` : 'General task: nobody assigned';
+  const on = f.notify.checked && t.owners.length;
   box.hidden = !on;
-  box.innerHTML = `<small class="mute">Email preview · from ${esc(S.hub.google || 'your hub’s Gmail, once Google is connected')} to ${esc(mem(t.owner)?.email || '')}</small><b>${esc(e.subject)}</b><p>${esc(e.body)}</p>`;
+  if (on) { const e = taskEmail(p, t, t.owners[0]), to = t.owners.map(mem).map(m => m?.email).filter(Boolean);
+    box.innerHTML = `<small class="mute">Email preview · from ${esc(S.hub.google || 'your hub’s Gmail, once Google is connected')} to ${esc(to.join(', ') || 'nobody yet: no email addresses')}${t.owners.length > 1 ? '. Each person gets their own email, greeted by name' : ''}</small><b>${esc(e.subject)}</b><p>${esc(e.body)}</p>`; }
   $('#tk-count').textContent = `${f.title.value.length}/120`;
 }
 function taskForm(pid, tid) {
-  const p = proj(pid), t = p.tasks.find(x => x.id === tid) || { title: '', details: '', owner: p.lead, due: '' };
+  const p = proj(pid), t = p.tasks.find(x => x.id === tid) || { title: '', details: '', owners: [], due: '' };
+  const who = [...new Set([...p.team, ...t.owners])].filter(mem); // the team, plus anyone already on the task
   open(tid ? 'Edit task' : 'New task', `<label>Task<input id="tk-title" name="title" maxlength="120" value="${esc(t.title)}" required placeholder="A short title, e.g. Book the venue"></label>
     <small class="mute count" id="tk-count"></small>
     <label>Details (optional)<textarea id="tk-details" name="details" maxlength="2000" placeholder="What needs doing, useful links, who to contact…">${esc(t.details || '')}</textarea></label>
-    <div class="fields"><label>Assigned to<select id="tk-owner" name="owner">${opts(p.team.map(m => [m, name(m)]), t.owner)}</select></label>
-      <label>Due date<input id="tk-due" name="due" type="date" value="${esc(t.due)}"></label></div>
-    <label class="check"><input type="checkbox" id="tk-notify" name="notify"${!tid && S.notif.assigned ? ' checked' : ''}><span>${tid ? 'Email the assignee about these changes' : 'Notify by email'}</span></label>
+    <label>Due date<input id="tk-due" name="due" type="date" value="${esc(t.due)}" style="max-width:220px"></label>
+    <div><div class="pickhead"><b>Assigned to</b> <span class="mute" id="tk-who"></span><span class="grow"></span>
+      ${who.length > 1 ? '<button type="button" class="btn ghost sm" data-act="checkAll" data-v="all" data-name="owners">Whole team</button>' : ''}<button type="button" class="btn ghost sm" data-act="checkAll" data-v="none" data-name="owners">Nobody</button></div>
+      ${who.length ? `<div class="checks">${who.map(m => `<label><input type="checkbox" name="owners" value="${m}"${t.owners.includes(m) ? ' checked' : ''}>${esc(name(m))}${p.team.includes(m) ? '' : ' <small class="mute">(not on the team)</small>'}</label>`).join('')}</div>` : '<p class="note">Add people to the project’s team to assign them tasks.</p>'}
+      <p class="note">Leave everyone unticked for a general task.</p></div>
+    <label class="check"><input type="checkbox" id="tk-notify" name="notify"${!tid && S.notif.assigned ? ' checked' : ''}><span>${tid ? 'Email everyone assigned about these changes' : 'Notify by email (everyone assigned)'}</span></label>
     <div class="emailprev" id="tk-prev" data-p="${pid}"></div>`,
     { ok: tid ? 'Save task' : 'Add task', cb: fd => {
-      const d = { title: fd.get('title').trim(), details: fd.get('details').trim(), owner: fd.get('owner'), due: fd.get('due') };
+      const d = { title: fd.get('title').trim(), details: fd.get('details').trim(), owners: fd.getAll('owners'), due: fd.get('due') };
       let task = p.tasks.find(x => x.id === tid);
       if (task) Object.assign(task, d); else { task = { id: uid(), done: false, ...d }; p.tasks.push(task); }
       save(() => db.saveTask(task, p.id, H()));
-      if (fd.has('notify')) { const m = taskEmail(p, task); sendEmails([d.owner], m.subject, m.body); }
+      if (fd.has('notify') && task.owners.length) sendTaskEmails(p, task);
     } });
   taskPreview();
 }
@@ -1574,7 +1597,7 @@ const A = {
   gDisconnect: () => confirmBox('Disconnect Google?', `Hubkeeper will stop adding events to ${esc(S.hub.google)}’s calendar and stop sending emails from it. Events already in Google Calendar stay there.`, 'Disconnect', () => {
     db.google('disconnect').then(() => { S.hub.google = ''; render(); toast('Google disconnected'); }).catch(err => toast(err.message));
   }),
-  checkAll: d => dform.querySelectorAll('input[name=guests]').forEach(c => { c.checked = d.v === 'all' || (d.v === 'active' && c.dataset.status === 'Active'); }),
+  checkAll: d => { dform.querySelectorAll(`input[name=${d.name || 'guests'}]`).forEach(c => { c.checked = d.v === 'all' || (d.v === 'active' && c.dataset.status === 'Active'); }); if ($('#tk-prev')) taskPreview(); },
   editHome: () => { S.ui.edit = !S.ui.edit; render(); },
   boxMove: d => { const o = S.hub.home, i = o.indexOf(d.k), j = i + +d.d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveHub({ home: o }); render(); document.querySelector(`[data-box="${d.k}"] [data-d="${d.d}"]:not([disabled])`)?.focus(); },
   boxRemove: d => { S.hub.home = S.hub.home.filter(k => k !== d.k); saveHub({ home: S.hub.home }); render(); toast(`${BOXES[d.k].title} removed. You can add it back any time.`); },

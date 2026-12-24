@@ -15,7 +15,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
   reach older ones to correct them. Anyone not invited can be marked present, absent or excused
   (useful for past events added later). Past events, with attendance, can be imported from a
   spreadsheet (one event per row; Present, Absent and Excused columns list names or emails).
-- **Projects**: a board by status, with tasks (title, details, assignee, due date),
+- **Projects**: a board by status, with tasks (title, details, due date, and any number of assignees, or none for a general task;
+  "Notify by email" sends each assignee their own email, and due-date reminders go to each),
   status history and linked meetings.
 - **Calendar**: month view and upcoming list, with other hubs invited to events. With the hub's
   Google account connected, events go into its Google Calendar with a Meet link, Google emails

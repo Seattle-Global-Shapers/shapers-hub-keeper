@@ -330,12 +330,16 @@ async function sendEmail(hub: Hub, memberIds: string[], subject: string, text: s
   return { sent: to.length, skipped: memberIds.length - to.length };
 }
 
-// Daily: a reminder to each person whose unfinished task is due in 2 days
+// Daily: a reminder to each person assigned an unfinished task due in 2 days (general tasks have no one to remind)
 async function reminders() {
   const due = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
-  const tasks = must(await db.from('tasks')
-    .select('id, title, details, due, reminder_sent_for, hub_id, owner:members!tasks_owner_id_hub_id_fkey(name, email), project:projects!tasks_project_id_hub_id_fkey(name)')
-    .eq('due', due).eq('done', false)) as any[];
+  const pick = 'id, title, details, due, reminder_sent_for, hub_id, project:projects!tasks_project_id_hub_id_fkey(name)';
+  let tasks = (await db.from('tasks').select(pick + ', people:task_assignees(member:members!task_assignees_member_fkey(name, email))').eq('due', due).eq('done', false)).data as any[] | null;
+  if (tasks) tasks.forEach(t => t.people = (t.people || []).map((p: any) => p.member).filter(Boolean));
+  else { // the database doesn't have several assignees yet: the single owner
+    tasks = must(await db.from('tasks').select(pick + ', owner:members!tasks_owner_id_hub_id_fkey(name, email)').eq('due', due).eq('done', false)) as any[];
+    tasks.forEach(t => t.people = t.owner ? [t.owner] : []);
+  }
   const hubIds = [...new Set(tasks.map(t => t.hub_id))];
   const hubRows = hubIds.length ? must(await db.from('hubs').select('id, name, notify, status').in('id', hubIds)) as any[] : [];
   tasks.forEach(t => t.hub = hubRows.find(h => h.id === t.hub_id));
@@ -343,22 +347,24 @@ async function reminders() {
   const keys = new Map<string, { link: Link; key: string } | null>();
   for (const t of tasks) {
     if (!t.hub || t.reminder_sent_for === t.due || t.hub.status !== 'approved' || t.hub.notify?.reminder === false) continue;
-    const email = String(t.owner?.email || '').trim();
-    if (!EMAIL.test(email)) continue;
+    const people = (t.people as any[]).filter(p => EMAIL.test(String(p.email || '').trim()));
+    if (!people.length) continue;
     if (!keys.has(t.hub_id)) {
       const link = must(await db.from('google_links').select('*').eq('hub_id', t.hub_id).maybeSingle()) as Link | null;
       keys.set(t.hub_id, link ? await accessToken(link).then(key => ({ link, key })).catch(() => null) : null);
     }
     const k = keys.get(t.hub_id);
     if (!k) continue;
-    const first = String(t.owner.name || 'there').split(' ')[0];
     const when = new Date(t.due + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+    let ok = 0;
+    for (const p of people) {
+    const first = String(p.name || 'there').split(' ')[0];
     const text = `Hi ${first},\n\nA reminder that your task on the project “${t.project?.name}” is due on ${when}:\n\n${t.title}${t.details ? `\n\nDetails:\n${t.details}` : ''}\n\nIf it’s done, or you need more time or help, just reply to this email.\n${t.hub.name}`;
-    try {
-      await gmail(k.key, k.link, t.hub.name, email, `Reminder: ${t.title} is due ${when.split(' ')[0]}`, text);
-      must(await db.from('tasks').update({ reminder_sent_for: t.due }).eq('id', t.id));
-      sent++;
-    } catch (err) { console.error('reminder', t.id, err); failed++; }
+    try { await gmail(k.key, k.link, t.hub.name, String(p.email).trim(), `Reminder: ${t.title} is due ${when.split(' ')[0]}`, text); ok++; sent++; }
+    catch (err) { console.error('reminder', t.id, err); failed++; }
+    }
+    // Marked once anyone got it, so a partial failure isn't resent to everyone tomorrow
+    if (ok) must(await db.from('tasks').update({ reminder_sent_for: t.due }).eq('id', t.id));
   }
   return { sent, failed };
 }
