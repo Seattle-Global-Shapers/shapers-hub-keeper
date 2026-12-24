@@ -394,3 +394,5 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .evfiles{margin:0;padding-left:18px}
 .evfiles li{margin:2px 0}
 .repeat>label:first-child{grid-column:1/-1}
+.attnav{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.attnav input[type=date]{width:auto}

@@ -96,7 +96,7 @@ const fresh = () => ({
   phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
-  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
 /* Project leads see only these pages, and change only their own projects, meetings and folders */
@@ -630,15 +630,24 @@ VIEWS.member = id => {
   </div>`;
 };
 
+const ATT_PAGE = 8;
 VIEWS.attendance = () => {
   const t = S.ui.atype;
   const main = ['Monthly meeting', 'Project meeting'];
-  const evs = past().filter(e => e.att && (t === 'All' || e.type === t || (t === 'Other' && !main.includes(e.type)))).slice(-8);
+  const all = past().filter(e => e.att && (t === 'All' || e.type === t || (t === 'Other' && !main.includes(e.type))));
+  // A window of 8 events ending on the chosen date (or the latest), so older attendance can be corrected
+  const upto = S.ui.aupto, end = upto ? all.filter(e => e.date <= upto).length : all.length, start = Math.max(0, end - ATT_PAGE);
+  const evs = all.slice(start, end), latest = end >= all.length;
   const ms = S.members.filter(m => m.status !== 'Alumni');
+  const range = evs.length ? `${fmt(evs[0].date)} to ${fmt(evs.at(-1).date)}` : '';
   return `<div class="bar">
     <select id="atype" aria-label="Event type" data-input="atype">${opts([['All', 'All event types'], ...main, ['Other', 'Other events']], t)}</select>
-    <button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import past events</button>
-    <span class="note">Last ${evs.length} past events. Click a box to change it. For someone not invited (·), clicks go present, absent, excused, then back to ·.</span></div>
+    <span class="attnav"><button class="btn ghost sm" data-act="attPage" data-d="${start ? all[start - 1].date : ''}"${start ? '' : ' disabled'} aria-label="Earlier events">‹ Earlier</button>
+      <input id="aupto" type="date" aria-label="Show events up to this date" value="${esc(upto)}" max="${today()}" data-change="attUpto" title="Show events up to this date">
+      <button class="btn ghost sm" data-act="attPage" data-d="${latest ? '' : (all[end + ATT_PAGE - 1] || {}).date || ''}"${latest ? ' disabled' : ''} aria-label="Later events">Later ›</button>
+      ${latest ? '' : `<button class="linkbtn" data-act="attPage" data-d="">Latest</button>`}</span>
+    <button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import past events</button></div>
+  <p class="note" style="margin:-6px 0 12px">${evs.length ? `${latest ? 'Latest' : 'Showing'} ${evs.length} of ${all.length} past events, ${range}.` : ''} Click a box to change it. For someone not invited (·), clicks go present, absent, excused, then back to ·.${latest ? '' : ' Rates here count only the events shown.'}</p>
   ${evs.length ? `<div class="tablewrap"><table class="agrid"><thead><tr><th>Member</th>${evs.map(e => `<th title="${esc(e.title)}">${fmt(e.date, { day: 'numeric', month: 'short' })}<small>${esc(e.type.replace(' meeting', ''))}</small></th>`).join('')}<th>Rate</th></tr></thead>
   <tbody>${ms.map(m => { const a = attStats(m.id, evs); return `<tr><td><a href="#member-${m.id}" class="who" style="color:inherit;text-decoration:none">${av(m.id)}<b>${esc(m.name)}</b></a></td>
     ${evs.map(e => { const v = e.att[m.id], inv = e.guests.includes(m.id); return `<td>${v === undefined
@@ -650,7 +659,7 @@ VIEWS.attendance = () => {
     <span><span class="att absent nc" style="display:grid;place-items:center">✕</span>Not counted (optional event or not on the project)</span><span>· Not invited</span></div>
   <div class="legend"><b style="color:var(--ink)">Rate colours:</b>${[['r100', '100%'], ['r75', '75–99%'], ['r50', '50–74%'], ['r0', 'Under 50%']].map(([c, l]) => `<span><span class="rate ${c}">${l}</span></span>`).join('')}</div>
   <p class="note" style="margin-top:12px">How rates work: monthly meetings count for everyone, and project meetings count for that project’s team. Coming to any other event (or a walk-in) counts as attended and raises the rate; missing an optional event has no effect. Excused absences never count.</p>`
-  : '<p class="empty">No past events of this type yet.</p>'}`;
+  : `<p class="empty">${all.length ? 'No events of this type on or before that date.' : 'No past events of this type yet.'}</p>`}`;
 };
 
 VIEWS.projects = () => `<div class="bar"><p class="mute">${S.lead ? `${S.projects.length} projects. You can update the ${S.lead.projects.length === 1 ? 'one' : 'ones'} you lead.` : `${S.projects.length} projects. Open one to update its status and tasks.`}</p><span class="grow"></span>${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button>`}</div>
@@ -1573,6 +1582,7 @@ const A = {
   boxReset: () => { S.hub.home = [...DEFAULT_HOME]; saveHub({ home: S.hub.home }); render(); },
   calMove: d => { const n = +d.d; if (!n) S.ui.cal = ''; else { const [y, m] = (S.ui.cal || today().slice(0, 7)).split('-').map(Number); const x = new Date(y, m - 1 + n, 1); S.ui.cal = iso(x).slice(0, 7); } render(); },
   folder: d => { S.ui.folder = d.id; render(); },
+  attPage: d => { S.ui.aupto = d.d || ''; render(); },
   efUnstage: d => { EFUP.splice(+d.i, 1); showUploads(); },
   copyLink: d => navigator.clipboard.writeText(shareUrl(d.t)).then(() => toast('Link copied. Anyone with it can open the file while it’s attached to the event.'), () => toast(shareUrl(d.t))),
   msort: d => {
@@ -1715,6 +1725,7 @@ const FORMS = {
 };
 
 const CHANGES = {
+  attUpto: t => { S.ui.aupto = t.value; render(); },
   efRepeat: () => repeatPreview(),
   efUpload: t => {
     const big = [...t.files].filter(f => f.size > MAX_UPLOAD || !f.size);

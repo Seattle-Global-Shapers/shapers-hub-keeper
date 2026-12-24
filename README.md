@@ -11,7 +11,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
   Events show where the members who are going are based, to help pick a place.
 - **Attendance**: a grid of members against past events. Monthly meetings count for everyone,
   project meetings count for that project's team, and coming to any event earns credit.
-  Excused absences never count. Anyone not invited can be marked present, absent or excused
+  Excused absences never count. It shows 8 events at a time: Earlier, Later and a date picker
+  reach older ones to correct them. Anyone not invited can be marked present, absent or excused
   (useful for past events added later). Past events, with attendance, can be imported from a
   spreadsheet (one event per row; Present, Absent and Excused columns list names or emails).
 - **Projects**: a board by status, with tasks (title, details, assignee, due date),
