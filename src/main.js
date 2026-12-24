@@ -801,7 +801,8 @@ function projectForm(id) {
     <label>Due date<input id="pf-due" name="due" type="date" value="${esc(p.due)}"></label>
     <label class="full">Description<textarea id="pf-desc" name="desc">${esc(p.desc)}</textarea></label></div>
     <div><b style="font-size:14px">Team</b><div class="checks">${ms.map(m => `<label><input type="checkbox" name="team" value="${m.id}"${p.team.includes(m.id) ? ' checked' : ''}>${esc(m.name)}</label>`).join('')}</div></div>
-    <label class="check"><input type="checkbox" id="pf-notify" name="notify"${S.notif.added ? ' checked' : ''}><span>Notify by email<br><small class="mute">People newly added to the team get an email with the project description, lead and due date.</small></span></label>`,
+    <label class="check"><input type="checkbox" id="pf-notify" name="notify"${S.notif.added ? ' checked' : ''}><span>Notify by email<br><small class="mute">People newly added to the team get an email with the project description, lead and due date.</small></span></label>
+    ${S.lead ? '' : `<label class="check"><input type="checkbox" id="pf-invite" name="invite" checked><span>Invite a new lead to Hubkeeper<br><small class="mute">If the lead changes, they get an email with a link to create their project lead account.</small></span></label>`}`,
     { ok: id ? 'Save' : 'Create project', cb: fd => {
       const d = { name: fd.get('name'), lead: fd.get('lead'), due: fd.get('due'), desc: fd.get('desc'), team: fd.getAll('team') };
       if (d.lead && !d.team.includes(d.lead)) d.team.unshift(d.lead);
@@ -811,7 +812,11 @@ function projectForm(id) {
       else { pr = { id: uid(), status: 'Planning', tasks: [], history: [{ date: today(), to: 'Planning' }], ...d }; S.projects.push(pr); location.hash = 'project-' + pr.id; }
       // A new project gets its own folder in the database, so fetch the folders again afterwards
       save(async () => { await db.saveProject(pr, H()); if (!id) S.folders = await db.loadFolders(H()); });
-      if (fd.has('notify') && added.length) sendEmails(added, `You’ve been added to ${d.name}`, projectEmail(pr));
+      // A new lead gets the invite to create their account (which also tells them about the project)
+      const invite = fd.has('invite') && d.lead && d.lead !== p.lead && pr.status !== 'Completed' && mem(d.lead);
+      if (invite) sendEmails([d.lead], `You’re invited to Hubkeeper as lead of ${d.name}`, leadInviteText(pr, mem(d.lead)));
+      const rest = invite ? added.filter(m => m !== d.lead) : added;
+      if (fd.has('notify') && rest.length) setTimeout(() => sendEmails(rest, `You’ve been added to ${d.name}`, projectEmail(pr)), invite ? 1500 : 0);
     } });
 }
 // Emails go out from the hub's own Gmail, through the server-side function
