@@ -348,7 +348,7 @@ function render() {
   $('#main').innerHTML = v(r.slice(base.length + 1));
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
-  if (S.phase === 'out' && (base === 'login' || base === 'register')) mountGoogle();
+  if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
 }
 function toast(msg) {
   const t = $('#toast'), host = dlg.open ? dlg : document.body; // inside an open dialog so it isn't hidden behind it
