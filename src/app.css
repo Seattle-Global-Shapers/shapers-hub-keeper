@@ -121,10 +121,9 @@ tr[data-go]{cursor:pointer}tr[data-go]:hover{background:var(--pale)}
 
 /* Attendance grid */
 .att{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:none;cursor:pointer;font-weight:700;font-size:15px}
-/* Told apart by fill and brightness, not only colour: solid dark ✓, outlined ✕, solid amber E */
-.att.present{background:var(--ok);color:light-dark(#fff,#08140d);border:2px solid var(--ok)}
-.att.absent{background:light-dark(#fff,transparent);color:var(--bad);border:2.5px solid var(--bad)}
-.att.excused{background:light-dark(#f2b84b,#f0a85a);color:#2b1700;border:2px solid light-dark(#f2b84b,#f0a85a)}
+.att.present{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);border-color:transparent}
+.att.absent{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);border-color:transparent}
+.att.excused{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn);border-color:transparent}
 .agrid th,.agrid td{padding:8px;text-align:center}
 .agrid th:first-child,.agrid td:first-child{text-align:left;position:sticky;left:0;background:var(--card);z-index:1}
 .agrid th small{display:block;font-weight:500}
@@ -312,7 +311,7 @@ label.check input{margin-top:2px}
 .rate.r0{background:color-mix(in srgb,var(--r0) 15%,transparent);color:var(--r0)}
 .att.none{border:1px dashed transparent;color:var(--mute);font-size:20px;line-height:1}
 .att.none:hover{border-color:var(--line);background:var(--pale)}
-.att.walkin{outline:2px dashed var(--ink);outline-offset:2px}
+.att.walkin{border:2px dashed var(--ok)}
 .att.nc{opacity:.45}
 
 /* Back button */
