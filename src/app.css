@@ -396,3 +396,4 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .repeat>label:first-child{grid-column:1/-1}
 .attnav{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 .attnav input[type=date]{width:auto}
+.brandmark{display:block;flex:none;stroke:none;fill:initial}

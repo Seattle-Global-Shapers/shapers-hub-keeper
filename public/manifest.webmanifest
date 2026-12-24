@@ -1,0 +1,13 @@
+{
+  "name": "Hubkeeper",
+  "short_name": "Hubkeeper",
+  "description": "Members, attendance, projects, calendar, documents and messages for Global Shapers hubs.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1b4d",
+  "theme_color": "#0f1b4d",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

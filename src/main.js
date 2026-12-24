@@ -2,6 +2,7 @@
 // Each change updates S, re-renders straight away, and is saved to the database in the background.
 import * as db from './db.js';
 import COUNTRIES from './countries.js';
+import { brandMark } from './brand.js';
 import { flag, locate, weather, worldReady, loadWorld, worldMap } from './visuals.js';
 {
 const $ = (s, r = document) => r.querySelector(s);
@@ -272,7 +273,8 @@ const hubName = id => S.hubDirectory.find(h => h.id === id)?.name || 'A hub that
 const hubTz = id => S.hubDirectory.find(h => h.id === id)?.timezone || '';
 // Replies from invited members and other guests (invited hubs are listed separately)
 const tally = e => { const t = { yes: 0, maybe: 0, no: 0, none: 0 }; [...Object.values(e.resp || {}), ...guestEmails(e).map(x => e.xresp?.[x] || 'none')].forEach(r => t[r]++); return t; };
-const logo = (px = 36) => S.hub.logo
+// The hub's own logo, or its initials; before any hub is signed in (welcome page, an admin without a hub), the Hubkeeper bee
+const logo = (px = 36) => !S.hub.id && !S.hub.logo ? brandMark(px) : S.hub.logo
   ? `<img class="logo" src="${esc(S.hub.logo)}" alt="${esc(S.hub.name)} logo" style="width:${px}px;height:${px}px">`
   : `<span class="logo" style="width:${px}px;height:${px}px;font-size:${px * .38}px" aria-hidden="true">${esc(ini(S.hub.name))}</span>`;
 const av = (id, cls = '') => `<span class="av ${cls}" aria-hidden="true">${esc(ini(name(id)))}</span>`;
