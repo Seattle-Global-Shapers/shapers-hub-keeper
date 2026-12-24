@@ -632,15 +632,16 @@ VIEWS.attendance = () => {
   const ms = S.members.filter(m => m.status !== 'Alumni');
   return `<div class="bar">
     <select id="atype" aria-label="Event type" data-input="atype">${opts([['All', 'All event types'], ...main, ['Other', 'Other events']], t)}</select>
-    <span class="note">Last ${evs.length} past events. Click a box to change it. Click · to mark a walk-in as present.</span></div>
+    <button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import past events</button>
+    <span class="note">Last ${evs.length} past events. Click a box to change it. For someone not invited (·), clicks go present, absent, excused, then back to ·.</span></div>
   ${evs.length ? `<div class="tablewrap"><table class="agrid"><thead><tr><th>Member</th>${evs.map(e => `<th title="${esc(e.title)}">${fmt(e.date, { day: 'numeric', month: 'short' })}<small>${esc(e.type.replace(' meeting', ''))}</small></th>`).join('')}<th>Rate</th></tr></thead>
   <tbody>${ms.map(m => { const a = attStats(m.id, evs); return `<tr><td><a href="#member-${m.id}" class="who" style="color:inherit;text-decoration:none">${av(m.id)}<b>${esc(m.name)}</b></a></td>
     ${evs.map(e => { const v = e.att[m.id], inv = e.guests.includes(m.id); return `<td>${v === undefined
-      ? `<button class="att none" data-act="att" data-e="${e.id}" data-m="${m.id}" title="Not invited. Click to mark as a walk-in." aria-label="${esc(m.name)}, ${esc(e.title)}: not invited. Mark as walk-in">·</button>`
-      : `<button class="att ${v}${inv ? '' : ' walkin'}${v === 'absent' && !counts(e, m.id) ? ' nc' : ''}" data-act="att" data-e="${e.id}" data-m="${m.id}" title="${inv ? ATT[v][1] : 'Walk-in'}${v === 'absent' && !counts(e, m.id) ? ' (optional event, not counted)' : ''}" aria-label="${esc(m.name)}, ${esc(e.title)}: ${inv ? ATT[v][1] : 'walk-in'}">${ATT[v][0]}</button>`}</td>`; }).join('')}
+      ? `<button class="att none" data-act="att" data-e="${e.id}" data-m="${m.id}" title="Not invited. Click to mark them present." aria-label="${esc(m.name)}, ${esc(e.title)}: not invited. Mark present">·</button>`
+      : `<button class="att ${v}${inv ? '' : ' walkin'}${v === 'absent' && !counts(e, m.id) ? ' nc' : ''}" data-act="att" data-e="${e.id}" data-m="${m.id}" title="${inv ? ATT[v][1] : 'Not invited: ' + ATT[v][1].toLowerCase()}${v === 'absent' && !counts(e, m.id) ? ' (optional event, not counted)' : ''}" aria-label="${esc(m.name)}, ${esc(e.title)}: ${inv ? ATT[v][1] : 'not invited, ' + ATT[v][1].toLowerCase()}">${ATT[v][0]}</button>`}</td>`; }).join('')}
     <td><span class="rate ${rateCls(a.pct)}">${a.pct === null ? '—' : a.pct + '%'}</span></td></tr>`; }).join('')}</tbody></table></div>
   <div class="legend">${Object.entries(ATT).map(([k, [s, l]]) => `<span><span class="att ${k}" style="display:grid;place-items:center">${s}</span>${l}</span>`).join('')}
-    <span><span class="att present walkin" style="display:grid;place-items:center">✓</span>Walk-in</span>
+    <span><span class="att present walkin" style="display:grid;place-items:center">✓</span>Dotted: not invited (walk-in)</span>
     <span><span class="att absent nc" style="display:grid;place-items:center">✕</span>Not counted (optional event or not on the project)</span><span>· Not invited</span></div>
   <div class="legend"><b style="color:var(--ink)">Rate colours:</b>${[['r100', '100%'], ['r75', '75–99%'], ['r50', '50–74%'], ['r0', 'Under 50%']].map(([c, l]) => `<span><span class="rate ${c}">${l}</span></span>`).join('')}</div>
   <p class="note" style="margin-top:12px">How rates work: monthly meetings count for everyone, and project meetings count for that project’s team. Coming to any other event (or a walk-in) counts as attended and raises the rate; missing an optional event has no effect. Excused absences never count.</p>`
@@ -686,6 +687,7 @@ VIEWS.calendar = () => {
     <h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon" data-act="calMove" data-d="1" aria-label="Next month">${svg('right')}</button>
     <button class="btn ghost" data-act="calMove" data-d="0">Today</button><span class="grow"></span>
+    ${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="events">${svg('upload')}Import</button>`}
     ${S.lead && !S.lead.projects.length ? '' : `<button class="btn" data-act="eventForm">${svg('plus')}${S.lead ? 'New project meeting' : 'New event'}</button>`}</div>
   ${S.hub.google ? `<p class="sync"><span class="dot"></span>Events go into the Google Calendar of ${esc(S.hub.google)}, which emails the invites. Replies update here.</p>`
     : `<p class="sync"><span class="dot" style="background:var(--warn)"></span>Events are saved in Hubkeeper only. ${S.lead ? 'Invites are emailed once the hub’s leadership connects Google.' : '<a href="#account">Connect Google</a> to send invites with a Meet link and see guests’ replies.'}</p>`}
@@ -1044,7 +1046,7 @@ function viewEvent(id) {
     ${e.extra && isPast ? `<dt>Other guests</dt><dd>${esc(e.extra)}</dd>` : ''}
     ${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}</dl>
     ${isPast && e.att ? `<div><b>Attendance</b> <span class="mute">· ${eventRate(e)}% attended</span>
-      <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ' <small class="mute">(walk-in)</small>'}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1"${myEvent(e) ? '' : ' disabled'} aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
+      <ul class="guests">${[...new Set([...e.guests, ...Object.keys(e.att)])].filter(g => e.att[g]).map(g => `<li>${av(g)}<span>${esc(name(g))}${e.guests.includes(g) ? '' : ` <small class="mute">(${e.att[g] === 'present' ? 'walk-in' : 'not invited'})</small>`}</span><button type="button" class="att ${e.att[g]}" data-act="att" data-e="${e.id}" data-m="${g}" data-reopen="1"${myEvent(e) ? '' : ' disabled'} aria-label="${esc(name(g))}: ${ATT[e.att[g]]?.[1]}">${ATT[e.att[g]]?.[0]}</button></li>`).join('')}</ul>
       ${S.lead ? '' : '<p class="note">To add a walk-in, click their · box on the Attendance page.</p>'}</div>`
     : `<div><b>Replies</b> <span class="mute">· ${S.hub.google ? (e.gid ? 'from Google Calendar' : 'not in Google Calendar') : 'shown once Google is connected'}</span>
       <div class="tally" style="margin:8px 0">${groups.map(g => pill(`${t[g]} ${RESP[g][0].toLowerCase()}`, RESP[g][1])).join('')}</div>
@@ -1149,13 +1151,77 @@ const IMPORTERS = {
     }
   }
 };
+// Past events (and their attendance) from a spreadsheet: one event per row
+IMPORTERS.events = {
+  title: 'Import events', what: 'one event per row. Columns listing who was present, absent or excused (names or emails, separated by commas) fill in attendance',
+  fields: [F('title', 'Event title', true, ['title', 'event', 'event name', 'name', 'meeting'], ['title', 'event']), F('date', 'Date', true, ['date', 'event date', 'day'], ['date']),
+    F('start', 'Start time', false, ['start', 'start time', 'from', 'time', 'starts'], ['start']), F('end', 'End time', false, ['end', 'end time', 'to', 'until', 'ends', 'finish'], ['end', 'finish']),
+    F('type', 'Type', false, ['type', 'event type', 'kind', 'category'], ['type', 'categ']), F('location', 'Location', false, ['location', 'where', 'place', 'venue', 'address'], ['locat', 'venue']),
+    F('present', 'Present', false, ['present', 'attended', 'attendees', 'came', 'here', 'yes'], ['present', 'attend']), F('absent', 'Absent', false, ['absent', 'missed', 'no', 'no show', 'no-show'], ['absent', 'miss']),
+    F('excused', 'Excused', false, ['excused', 'excused absence', 'apologies', 'regrets'], ['excus', 'apolog'])],
+  extra: `<label>Members not listed at a monthly meeting<select id="map-unlisted" name="unlisted">${opts([['absent', 'Mark them absent (when the file lists who was present)'], ['skip', 'Leave them unmarked (not counted)']], 'absent')}</select></label>
+    <p class="note">Monthly meetings count for every member. “Mark them absent” applies only to members who had joined by that date and weren’t yet Alumni. Imported events are saved in Hubkeeper only; future ones send invites once you open and save them.</p>`,
+  check: col => col('title') && col('date') ? '' : 'Choose which columns hold the event title and the date.',
+  sample: [['Event', 'Date', 'Start', 'End', 'Type', 'Location', 'Present', 'Absent', 'Excused'],
+    ['September monthly meeting', '09/10/2026', '6:00 PM', '7:30 PM', 'Monthly', 'Library room B', 'Rosa Martínez, kwame@example.com, Hannah Brooks', '', 'Mei Chen'],
+    ['Park cleanup', '10/04/2026', '10:00', '13:00', 'Social', 'Gas Works Park', 'Rosa Martínez, Alex Unknown', '', ''],
+    ['October monthly meeting', '10/08/2026', '18:00', '19:30', 'Monthly meeting', '', 'Hannah Brooks', 'Rosa Martínez', '']],
+  apply(rows, get, order, fd) {
+    let added = 0, updated = 0, skipped = 0; const changes = [], warn = [], touched = [], unknown = new Set();
+    const who = v => { const x = String(v ?? '').trim(), lx = x.toLowerCase(); if (!x) return null;
+      let m = S.members.find(m => m.email.toLowerCase() === lx || m.name.toLowerCase() === lx);
+      if (!m) { const firsts = S.members.filter(m => m.name.toLowerCase().split(' ')[0] === lx); if (firsts.length === 1) m = firsts[0]; }
+      if (!m) unknown.add(x); return m?.id || null; };
+    const list = v => [...new Set(String(v ?? '').split(/[,;\n]/).map(who).filter(Boolean))];
+    const typeOf = v => { const x = String(v ?? '').trim().toLowerCase(); if (!x) return '';
+      return Object.keys(ETYPES).find(k => k.toLowerCase() === x) || (/month|general|hub meeting/.test(x) ? 'Monthly meeting' : /project/.test(x) ? 'Project meeting' : /social|party|hangout/.test(x) ? 'Social' : /workshop|training/.test(x) ? 'Workshop' : /cross|joint/.test(x) ? 'Cross-hub' : 'Other'); };
+    const hasAtt = ['present', 'absent', 'excused'].some(k => rows.some(r => String(get(r, k) ?? '').trim()));
+    rows.forEach((r, ri) => {
+      const title = String(get(r, 'title') ?? '').trim(), date = toISO(get(r, 'date'), order);
+      if (!title || !date) { skipped++; warn.push(`Row ${ri + 1}: skipped, ${title ? 'date not recognised' : 'no title'}`); return; }
+      const start = toTime(get(r, 'start')) || '18:00'; let end = toTime(get(r, 'end'));
+      if (!end || end <= start) end = addHour(start);
+      const type = typeOf(get(r, 'type')) || (/month/i.test(title) ? 'Monthly meeting' : 'Other');
+      const marks = {}; ['present', 'absent', 'excused'].forEach(k => list(get(r, k)).forEach(id => marks[id] = k));
+      let ev = S.events.find(e => e.date === date && e.title.toLowerCase() === title.toLowerCase());
+      const isPast = date < today();
+      if (!ev) {
+        ev = { id: uid(), title, type, date, start, end, location: String(get(r, 'location') ?? '').trim(), meet: '', project: '', extra: '', notes: '', guests: Object.keys(marks), resp: Object.fromEntries(Object.keys(marks).map(g => [g, 'none'])), att: isPast ? {} : null, hubs: [], hresp: {} };
+        S.events.push(ev); added++; changes.push(`${title} (${fmt(date)}): added${isPast ? '' : ', upcoming, not sent to Google yet'}`);
+      } else { updated++; changes.push(`${title} (${fmt(date)}): attendance updated`); Object.keys(marks).forEach(g => { if (!ev.guests.includes(g) && !ev.att?.[g]) { ev.guests.push(g); ev.resp[g] = 'none'; } }); }
+      if (isPast) {
+        ev.att ||= {};
+        Object.assign(ev.att, marks);
+        if (ev.type === 'Monthly meeting' && fd.get('unlisted') === 'absent' && Object.values(marks).includes('present'))
+          S.members.forEach(m => { if (!(m.id in ev.att) && (!m.joined || m.joined <= date) && (!m.birthday || ageOut(m.birthday) > date)) ev.att[m.id] = 'absent'; });
+      } else if (Object.keys(marks).length) warn.push(`${title}: attendance ignored, the event hasn’t happened yet`);
+      touched.push(ev);
+    });
+    if (unknown.size) warn.push(`Not found in Members, so left out: ${[...unknown].slice(0, 8).join(', ')}${unknown.size > 8 ? ` and ${unknown.size - 8} more` : ''}`);
+    if (!hasAtt) warn.push('No attendance columns were imported. Record attendance on the Attendance page.');
+    save(async () => { for (const e of touched) await db.saveEvent(e, H()); }, `Saved ${touched.length} event${touched.length === 1 ? '' : 's'}`);
+    return { msg: `${added} new, ${updated} updated${skipped ? `, ${skipped} skipped` : ''}`, changes, warn };
+  }
+};
+// Times as people type them in spreadsheets: 18:00, 6pm, 6:30 PM, or Excel's fraction of a day
+function toTime(v) {
+  if (v === '' || v == null) return '';
+  if (v instanceof Date) return isNaN(v) ? '' : `${pad(v.getHours())}:${pad(v.getMinutes())}`;
+  if (typeof v === 'number') { const m = Math.round((v % 1) * 1440); return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`; }
+  const x = String(v).trim().toLowerCase().replace(/\./g, ':').match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm|a|p)?$/);
+  if (!x) return '';
+  let h = +x[1]; const mi = +(x[2] || 0), ap = x[3];
+  if (ap?.startsWith('p') && h < 12) h += 12; if (ap?.startsWith('a') && h === 12) h = 0;
+  return h < 24 && mi < 60 ? `${pad(h)}:${pad(mi)}` : '';
+}
+const addHour = t => `${pad(Math.min(23, +t.slice(0, 2) + 1))}:${t.slice(3)}`;
 let IMP = null;
 function importStart(kind) {
   const I = IMPORTERS[kind]; IMP = { kind };
   open(I.title, `<p>Upload a spreadsheet with ${I.what}. Excel (.xlsx) and CSV files work, and so does a Google Sheet downloaded as either. Column headings can be anywhere in the first few rows.</p>
     <p><label class="btn ghost" for="impfile" style="font-size:16px">${svg('upload')}Choose a file</label><input type="file" id="impfile" accept=".csv,.xlsx,.xls" hidden></p>
     <button type="button" class="linkbtn" data-act="impSample">Or try it with a sample spreadsheet</button>
-    <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
+    <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : kind === 'events' ? 'Events already in the app (same title and date) get their attendance updated, not duplicated. People are matched to members by name or email.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
 }
 // The spreadsheet reader is loaded only when someone imports an Excel file
 const loadScript = src => new Promise((ok, no) => { if (window.XLSX) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
@@ -1216,6 +1282,7 @@ function importMap(rows, label, sheet) {
   open('Match your columns', `<p class="note">From <b>${esc(label)}</b>: ${data.length} rows${hi ? ` (headings found on row ${hi + 1})` : ''}. We matched the columns we recognised. Check them, then import.</p>
     ${IMP.sheets?.length > 1 ? `<label>Sheet<select id="map-sheet" data-change="impSheet">${opts(IMP.sheets.map(x => x.n), sheet)}</select></label>` : ''}
     <div class="maprows">${picks.map(([f, g]) => `<label>${f.label}${f.req ? ' *' : ''}<select id="map-${f.k}" name="map-${f.k}">${opts([['', '— Don’t import —'], ...head.map((h, i) => [String(i), h || `Column ${i + 1}`])], g)}</select></label>`).join('')}</div>
+    ${I.extra || ''}
     <label>Dates in your file look like<select id="map-dates" name="dates">${opts([['mdy', 'Month/Day/Year (03/22/2000)'], ['dmy', 'Day/Month/Year (22/03/2000)']], 'mdy')}</select></label>
     <div><b style="font-size:14px">Preview of your file</b><div class="tablewrap" style="margin-top:6px"><table class="mini"><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.slice(0, 3).map(r => `<tr>${head.map((_, i) => `<td>${esc(r[i] instanceof Date ? iso(r[i]) : r[i])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
     <p class="err" id="imperr" role="alert"></p>`,
@@ -1223,7 +1290,7 @@ function importMap(rows, label, sheet) {
       const col = k => fd.get('map-' + k);
       const problem = I.check(col);
       if (problem) { $('#imperr').textContent = problem; $('#imperr').scrollIntoView({ block: 'nearest' }); return false; }
-      const res = I.apply(IMP.data, (r, k) => col(k) ? r[+col(k)] : undefined, fd.get('dates'));
+      const res = I.apply(IMP.data, (r, k) => col(k) ? r[+col(k)] : undefined, fd.get('dates'), fd);
       IMP = null;
       if (typeof res === 'string') setTimeout(() => toast(res), 50);
       else setTimeout(() => { render(); open('Import finished', `<p class="big" style="font-size:28px">${esc(res.msg)}</p>
@@ -1312,7 +1379,8 @@ const A = {
   }),
   att: d => {
     const e = evt(d.e); const order = ['present', 'absent', 'excused'];
-    if (!e.guests.includes(d.m)) { if (e.att[d.m]) delete e.att[d.m]; else e.att[d.m] = 'present'; } // walk-ins: present or not there
+    // Not invited: present, absent, excused, then back to unmarked (for past events added without invites)
+    if (!e.guests.includes(d.m)) { const i = order.indexOf(e.att[d.m]); if (i === 2) delete e.att[d.m]; else e.att[d.m] = order[i + 1]; }
     else e.att[d.m] = order[(order.indexOf(e.att[d.m]) + 1) % 3];
     save(() => db.saveEvent(e, H()));
     if (d.reopen) { render(); viewEvent(d.e); } else render();
