@@ -297,7 +297,7 @@ function applyTheme() {
 }
 
 /* ---------- Shell ---------- */
-const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading', 'lead', 'leadoff'];
+const PUBLIC = ['welcome', 'login', 'register', 'submitted', 'reset', 'loading', 'lead', 'leadoff', 'notlead'];
 const HIST = []; let goingBack = false; // pages visited, for the Back button
 function route() {
   let h = location.hash.slice(1);
@@ -305,8 +305,9 @@ function route() {
   if (/^file-[0-9a-f]{64}$/.test(h)) { S.ui.route = h; render(); openShared(h.slice(5)); return; }
   const P = S.phase;
   if (P === 'loading') h = 'loading';
-  else if (P === 'out') { if (!['welcome', 'login', 'register', 'lead'].includes(h)) h = 'welcome'; }
+  else if (P === 'out') { if (!['welcome', 'login', 'register', 'lead'].includes(h.split('-')[0]) || (h.includes('-') && !h.startsWith('lead-'))) h = 'welcome'; }
   else if (P === 'leadoff') h = 'leadoff';
+  else if (P === 'notlead') h = 'notlead';
   else if (P === 'nohub') h = 'register';
   else if (P === 'pending') h = 'submitted';
   else if (P === 'recovery') h = 'reset';
@@ -426,6 +427,7 @@ VIEWS.login = () => `<div class="auth"><form class="authcard" data-form="login">
 const GOOGLE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:none"><path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/></svg>`;
 const pendingHub = () => { try { return JSON.parse(localStorage.getItem('hk.pendingHub')) || {}; } catch { return {}; } };
 VIEWS.register = () => {
+  if (S.phase === 'out') localStorage.removeItem(LEADFLOW); // chose to register a hub, not to be a lead
   const p = pendingHub(), inside = S.phase === 'nohub';
   return `<div class="auth"><form class="authcard" data-form="register">
   ${inside ? `<button type="button" class="linkbtn back" data-act="signout">← Sign out</button>` : `<a href="#welcome" class="back">← Back</a>`}
@@ -445,18 +447,37 @@ VIEWS.register = () => {
 };
 
 // Project leads create their own account; the database gives them access while they lead a project
-VIEWS.lead = () => `<div class="auth"><form class="authcard" data-form="leadSignup" novalidate>
+// The invite link carries the invited address (#lead-name%40example.org), so the form and Google's chooser start with it.
+// Remembered on this device, so signing in with a different account explains itself instead of offering to register a hub.
+const LEADFLOW = 'hk.leadFlow';
+const leadFlow = () => { try { return JSON.parse(localStorage.getItem(LEADFLOW)); } catch { return null; } };
+const leadHint = arg => { let e = ''; try { e = decodeURIComponent(arg || '').trim(); } catch { } return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; };
+VIEWS.lead = arg => {
+  const hint = leadHint(arg) || leadFlow()?.email || '';
+  localStorage.setItem(LEADFLOW, JSON.stringify({ email: hint }));
+  return `<div class="auth"><form class="authcard" data-form="leadSignup" novalidate>
   <a href="#welcome" class="back">← Back</a>
   <h1>Project lead account</h1>
-  <p class="mute">If your hub has made you the lead of a project, create your account with the email address your hub has for you. You’ll see your hub’s projects, calendar and your project’s documents.</p>
+  <p class="mute">If your hub has made you the lead of a project, create your account with the email address your hub has for you${hint ? `: <b>${esc(hint)}</b>` : ''}. You’ll see your hub’s projects, calendar and your project’s documents.</p>
   <div class="gsi" data-gsi><button type="button" class="btn gbtn full" data-act="google">${GOOGLE_ICON}Continue with Google</button></div>
   <div class="or">or, if that email isn’t a Google account</div>
-  <label>Your email<input id="leemail" name="email" type="email" autocomplete="username" required></label>
+  <label>Your email<input id="leemail" name="email" type="email" autocomplete="username" value="${esc(hint)}" required></label>
   <label>Choose a password<input id="lepass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" required></label>
   <button class="btn full">Create account</button>
   <p class="err" id="leaderr" role="alert"></p>
   <p class="note">Already have an account? <a href="#login">Sign in</a>.</p>
 </form></div>`;
+};
+
+// Signed in from the lead page, but that address isn't a project lead (often a different Google account)
+VIEWS.notlead = () => { const want = leadFlow()?.email; return `<div class="auth"><div class="authcard">
+  <h1>That account isn’t a project lead</h1>
+  <p>You’re signed in as <b>${esc(S.email)}</b>, but no hub has made that address the lead of a project.</p>
+  <p>${want ? `Your invite was sent to <b>${esc(want)}</b>. Sign out, then sign in or create your account with that address.` : 'Sign out, then sign in or create your account with the address your invite was sent to.'}
+    If you used Continue with Google, choose the Google account with that address.</p>
+  <button class="btn full" data-act="leadRetry">Sign out and try again</button>
+  <button class="btn ghost full" data-act="recheck">Check again</button>
+  <p class="note">Registering a new hub instead? <button class="linkbtn" data-act="notLead">Continue to hub registration</button></p></div></div>`; };
 
 VIEWS.leadoff = () => `<div class="auth"><div class="authcard">
   <h1>No active project right now</h1>
@@ -868,7 +889,7 @@ function leadInviteText(p, m) {
 
 ${S.hub.name} has made you the lead of “${p.name}” on Hubkeeper, where the hub keeps its projects, calendar and documents.
 
-To get started, open ${location.origin}/#lead and create your account with this email address (${m.email}), or choose Continue with Google if it’s a Google account.
+To get started, open ${location.origin}/#lead-${encodeURIComponent(m.email.trim())} and create your account with this email address (${m.email}), or choose Continue with Google if it’s a Google account.
 
 You’ll be able to update ${p.name}’s tasks and team, schedule its meetings, and add files to its folder. Your access lasts while you lead an active project.
 
@@ -1489,7 +1510,8 @@ async function mountGoogle() {
   const slots = document.querySelectorAll('[data-gsi]'); // look again: the page may have changed while loading
   if (!slots.length) return;
   nonce = raw;
-  window.google.accounts.id.initialize({ client_id: GOOGLE_ID, nonce: hashed, callback: googleDone, context: 'signin' });
+  const hint = S.ui.route.startsWith('lead') ? leadFlow()?.email : ''; // suggest the invited Google account first
+  window.google.accounts.id.initialize({ client_id: GOOGLE_ID, nonce: hashed, callback: googleDone, context: 'signin', ...(hint ? { login_hint: hint } : {}) });
   slots.forEach(el => { const w = Math.min(400, Math.max(200, el.clientWidth || 320)); el.innerHTML = ''; window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'center', width: w }); });
 }
 async function googleDone({ credential }) {
@@ -1537,6 +1559,9 @@ const A = {
   forgot: () => open('Reset your password', `<label>Hub email<input id="fp-email" name="email" type="email" value="${esc($('#lemail')?.value || '')}" required></label><p class="note">We’ll email a link to choose a new password.</p>`,
     { ok: 'Send link', cb: fd => { db.sb.auth.resetPasswordForEmail(fd.get('email'), { redirectTo: here() }).then(({ error }) => toast(error ? error.message : 'Check the hub inbox for the reset link.')); } }),
   recheck: () => boot(),
+  leadRetry: () => { const e = leadFlow()?.email; S.phase = 'out'; // so the sign-out listener doesn't send them to the welcome page
+    db.sb.auth.signOut().finally(() => { location.hash = e ? 'lead-' + encodeURIComponent(e) : 'lead'; boot(); }); },
+  notLead: () => { localStorage.removeItem(LEADFLOW); boot(); },
   memberForm: d => memberForm(d.id),
   delMember: d => confirmBox('Remove member?', `${esc(name(d.id))} will be removed from the hub, its projects and attendance records. This can’t be undone.`, 'Remove', () => {
     save(() => db.deleteMember(d.id));
@@ -1852,6 +1877,7 @@ async function boot() {
         S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
         S.phase = 'in';
       } else if (lead?.inactive) S.phase = 'leadoff';
+      else if (!me.hub && leadFlow()) S.phase = 'notlead';
       else {
         S.declined = me.hub?.status === 'declined';
         S.phase = 'nohub';
@@ -1870,6 +1896,7 @@ async function boot() {
     }
     // Global admins can always reach the admin page, even before their own hub is set up or approved
     if (S.admin && (S.phase === 'nohub' || S.phase === 'pending')) { S.phase = 'in'; S.hub = blankHub(); }
+    if (S.phase === 'in' || S.phase === 'pending') localStorage.removeItem(LEADFLOW); // in: the lead page's job is done
     if (S.phase === 'in') {
       if (!H()) { S.hubDirectory = await db.sb.rpc('hub_directory').then(r => r.data || []); await refreshConvs(); }
       if (S.admin) Object.assign(S, await db.loadAdmin());
