@@ -443,7 +443,7 @@ VIEWS.register = () => {
 };
 
 // Project leads create their own account; the database gives them access while they lead a project
-VIEWS.lead = () => `<div class="auth"><form class="authcard" data-form="leadSignup">
+VIEWS.lead = () => `<div class="auth"><form class="authcard" data-form="leadSignup" novalidate>
   <a href="#welcome" class="back">← Back</a>
   <h1>Project lead account</h1>
   <p class="mute">If your hub has made you the lead of a project, create your account with the email address your hub has for you. You’ll see your hub’s projects, calendar and your project’s documents.</p>
@@ -1238,7 +1238,7 @@ async function googleDone({ credential }) {
     if (hub.name) localStorage.setItem('hk.pendingHub', JSON.stringify(hub));
   }
   const { error } = await db.sb.auth.signInWithIdToken({ provider: 'google', token: credential, nonce });
-  if (error) return authError(f ? '#regerr' : '#loginerr', error);
+  if (error) return authError(f ? '#regerr' : $('#leaderr') ? '#leaderr' : '#loginerr', error);
   location.hash = 'home'; boot();
 }
 
@@ -1429,11 +1429,16 @@ const FORMS = {
     if (data.session) return boot();
     open('Confirm the hub email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, then sign in. Your request is sent when you first sign in.</p>`, { ok: '' });
   },
-  leadSignup: async fd => {
+  // Checked here (not by the browser) so the reason is always shown in red under the button
+  leadSignup: async (fd, f) => {
     localStorage.removeItem('hk.pendingHub'); // not registering a hub
-    const email = fd.get('email').trim(), password = fd.get('password');
-    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } });
-    if (error) return authError('#leaderr', error);
+    const email = fd.get('email').trim(), password = fd.get('password'), btn = f.querySelector('button.btn.full:not(.gbtn)');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return authError('#leaderr', 'Enter your email address (the one your hub has for you).');
+    if (password.length < 10) return authError('#leaderr', `Choose a password of at least 10 characters (that one has ${password.length}).`);
+    authError('#leaderr', ''); btn.disabled = true; btn.textContent = 'Creating your account…';
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } }).catch(err => ({ error: err }));
+    btn.disabled = false; btn.textContent = 'Create account';
+    if (error) return authError('#leaderr', /already registered/i.test(error.message) ? 'There’s already an account with that email. Sign in instead (or use “Forgot your password?”).' : error);
     if (data.session) return boot();
     open('Confirm your email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, and your hub’s projects will open.</p>`, { ok: '' });
   },
