@@ -20,8 +20,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
   Google account connected, events go into its Google Calendar with a Meet link, Google emails
   the invites and updates, and guests' replies show in Hubkeeper. Each hub has a time zone
   (set from its browser, changeable on Account), and invited hubs show with the event's time in
-  their own local time. Events can repeat (every week, every 2 weeks, monthly on the nth or last
-  weekday, or on a day of the month; up to 52 dates): each date is its own event with its own
+  their own local time. Events can repeat (weekly, monthly on the same date, every 2 weeks, or the first or last
+  given weekday of the month; up to 52 dates): each date is its own event with its own
   attendance, and Google Calendar gets one recurring event, so guests get one invite. Deleting
   offers "only this date" or "this and later dates". Files can be attached to an event (uploaded
   from the event form or picked from Documents); the invite links to them through

@@ -1022,18 +1022,18 @@ function eventForm(id, preset = {}) {
 }
 /* ---------- Recurring events ---------- */
 // Each date is its own event (own attendance) sharing a series id; Google Calendar gets one recurring event.
-const MAX_SERIES = 52, WDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], ORD = ['', 'first', 'second', 'third', 'fourth'];
+const MAX_SERIES = 52, WDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+// The weekday options follow the chosen date; a series starts on the first date that fits the rule
 function repeatChoices(date) {
-  const d = parse(date), wd = WDAYS[d.getDay()], n = Math.ceil(d.getDate() / 7), last = d.getDate() + 7 > daysIn(d.getFullYear(), d.getMonth());
-  return [['', 'Doesn’t repeat'], ['weekly', `Every week on ${wd}`], ['biweekly', `Every 2 weeks on ${wd}`],
-    ...(n <= 4 ? [['nth', `Every month on the ${ORD[n]} ${wd}`]] : []), ...(last ? [['last', `Every month on the last ${wd}`]] : []),
-    ['day', `Every month on the ${ordinal(d.getDate())}`]];
+  const d = parse(date), wd = WDAYS[d.getDay()];
+  return [['', 'Doesn’t repeat'], ['weekly', `Weekly (every ${wd})`], ['day', `Monthly (the ${ordinal(d.getDate())} of each month)`], ['biweekly', `Every 2 weeks (every other ${wd})`],
+    ['first', `First ${wd} of the month`], ['last', `Last ${wd} of the month`]];
 }
 function repeatRule(kind, date) {
   const d = parse(date);
-  return { weekly: { freq: 'weekly', interval: 1 }, biweekly: { freq: 'weekly', interval: 2 }, nth: { freq: 'monthly', nth: Math.ceil(d.getDate() / 7), weekday: d.getDay() },
+  return { weekly: { freq: 'weekly', interval: 1 }, biweekly: { freq: 'weekly', interval: 2 }, first: { freq: 'monthly', nth: 1, weekday: d.getDay() },
     last: { freq: 'monthly', nth: -1, weekday: d.getDay() }, day: { freq: 'monthly', monthday: d.getDate() } }[kind];
 }
 // The same dates Google's rule gives: months without that day (say the 31st) are skipped
@@ -1059,7 +1059,7 @@ function repeatPlan(fd) {
   const count = byDate ? MAX_SERIES : Math.min(MAX_SERIES, Math.max(2, +fd.get('count') || 0));
   const dates = seriesDates(date, rule, count, byDate ? until : '');
   if (dates.length < 2) return { error: 'That gives only one date. Choose a later last date.' };
-  return { rule, dates, capped: byDate && dates.length === MAX_SERIES && dates.at(-1) < until };
+  return { rule, dates, moved: dates[0] !== date, capped: byDate && dates.length === MAX_SERIES && dates.at(-1) < until };
 }
 function repeatPreview() {
   const box = $('#ef-reppreview'); if (!box) return;
@@ -1073,7 +1073,7 @@ function repeatPreview() {
   if (p.error) { box.textContent = p.error; return; }
   const yr = f.date.value.slice(0, 4), short = x => fmt(x, { day: 'numeric', month: 'short', ...(x.slice(0, 4) === yr ? {} : { year: 'numeric' }) });
   const list = p.dates.length > 6 ? [...p.dates.slice(0, 4).map(short), '…', short(p.dates.at(-1))].join(', ') : p.dates.map(short).join(', ');
-  box.textContent = `${p.dates.length} dates: ${list}.${p.capped ? ` Up to ${MAX_SERIES} dates at a time.` : ''} Each date gets its own attendance${S.hub.google ? ', and Google Calendar sends one invite for the whole series' : ''}.`;
+  box.textContent = `${p.moved ? `Starts ${fmt(p.dates[0], { weekday: 'short', day: 'numeric', month: 'short' })}, the first date that fits. ` : ''}${p.dates.length} dates: ${list}.${p.capped ? ` Up to ${MAX_SERIES} dates at a time.` : ''} Each date gets its own attendance${S.hub.google ? ', and Google Calendar sends one invite for the whole series' : ''}.`;
 }
 const seriesNote = e => { const all = S.events.filter(x => x.series === e.series).sort((a, b) => a.date.localeCompare(b.date)); return `Date ${all.findIndex(x => x.id === e.id) + 1} of ${all.length} in a repeating series.`; };
 async function seriesSync(evs, sid, rule, meet) {
