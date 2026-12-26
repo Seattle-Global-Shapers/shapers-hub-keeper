@@ -361,6 +361,10 @@ function render() {
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (S.auth) mountSearch();
+  // Kept for a few seconds, so a page that redraws itself while loading (Account) keeps pointing
+  if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
+    if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
+    else { el.classList.add('pulse'); el.style.animationDelay = `${(p.start - Date.now()) / 1000}s`; if (!p.shown) { p.shown = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } } }
   if (S.ui.flash) { const el = document.getElementById(`file-${S.ui.flash}`) || document.getElementById(`task-${S.ui.flash}`); S.ui.flash = '';
     if (el) { el.scrollIntoView({ block: 'center' }); setTimeout(() => el.classList.remove('flash'), 2600); } }
   if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
@@ -612,6 +616,36 @@ const BOXES = {
     return list.map(m => `<div class="li">${av(m.id)}<span class="t"><b>${esc(m.name)}</b><small>Turns ${AGE_LIMIT} on ${fmt(ageOut(m.birthday))}</small></span>${pill(...ageNote(m.birthday))}</div>`).join('') || '<p class="mute">No one ages out in the next 12 months.</p>';
   } }
 };
+/* ---------- Getting started ----------
+   A checklist at the top of Home for each hub, ticked off from what the hub has already done. It goes
+   away when everything is done or the hub hides it (saved on the hub's account, so the same on every
+   device; Customise brings it back). Each step opens the right page and points at the button to press. */
+const GUIDE = [
+  { k: 'details', title: 'Make Hubkeeper yours', text: 'Add your logo, a cover photo and a few words about your hub. Other hubs see your name and city.', btn: 'Open Account', go: 'account', pulse: 'label[for=logoUp]', done: () => !!(S.hub.logo || S.hub.cover || S.hub.about) },
+  { k: 'members', title: 'Add your members', text: 'One by one, or import them all from a spreadsheet (Excel, Google Sheets or CSV).', btn: 'Add members', go: 'members', pulse: '[data-act=importStart][data-kind=members]', done: () => S.members.length > 0 },
+  { k: 'google', title: 'Connect Google Calendar and Gmail', text: 'Events go into your hub’s Google Calendar with a Meet link, Google emails the invites, and you see who’s coming.', btn: 'Connect', go: 'account', pulse: '[data-act=gConnect]', done: () => !!S.hub.google },
+  { k: 'event', title: 'Schedule your first event', text: 'A monthly meeting, workshop or social. Afterwards, take attendance in a couple of taps.', btn: 'New event', go: 'calendar', pulse: '[data-act=eventForm]:not([data-id])', done: () => S.events.length > 0 },
+  { k: 'project', title: 'Start a project', text: 'Give it a lead and a team, split it into tasks, and follow it from planning to done.', btn: 'New project', go: 'projects', pulse: '[data-act=projectForm]:not([data-id])', done: () => S.projects.length > 0 },
+  { k: 'docs', title: 'Add your documents', text: 'Handover notes, templates, photos and minutes, in folders, kept safe when leadership changes.', btn: 'Open Documents', go: 'documents', pulse: '[data-act=uploadForm]', done: () => S.folders.some(f => f.files?.length) }
+];
+function guidePanel() {
+  if (!H() || S.lead || S.guideHidden || S.ui.edit) return '';
+  const done = GUIDE.filter(g => g.done()).length;
+  if (done === GUIDE.length) return '';
+  const next = GUIDE.find(g => !g.done());
+  return `<section class="panel guide" id="guide" aria-labelledby="guideh">
+    <div class="guidehead"><div class="grow"><h2 id="guideh">${done ? 'Getting started' : 'Welcome to Hubkeeper!'}</h2>
+      <p class="note">${done ? 'Keep going: here’s what’s left to set up your hub.' : 'Here’s how to set up your hub. Each step takes a few minutes, in any order.'}</p></div>
+      <span class="guidecount"><b>${done} of ${GUIDE.length}</b> done</span>
+      <button class="icon" data-act="hideGuide" aria-label="Hide getting started" title="Hide">${svg('x')}</button></div>
+    <span class="track guidebar" aria-hidden="true"><i style="width:${done / GUIDE.length * 100}%"></i></span>
+    <ol class="steps">${GUIDE.map(g => { const ok = g.done(); return `<li class="${ok ? 'ok' : ''}${g === next ? ' next' : ''}">
+      <span class="tick" aria-hidden="true">${ok ? svg('check') : ''}</span>
+      <span class="grow"><b>${g.title}</b>${ok ? '<small class="mute">Done</small>' : `<small class="mute">${g.text}</small>`}</span>
+      ${ok ? '<span class="sr">Done</span>' : `<button class="btn${g === next ? '' : ' ghost'} sm" data-act="guideGo" data-k="${g.k}">${g.btn}</button>`}</li>`; }).join('')}</ol></section>`;
+}
+const guideHide = hidden => { S.guideHidden = hidden; db.sb.auth.updateUser({ data: { guide_hidden: hidden } }).catch(() => {}); };
+
 VIEWS.home = () => {
   const act = S.members.filter(m => m.status === 'Active').length;
   const order = S.hub.home.filter(k => BOXES[k]), hidden = Object.keys(BOXES).filter(k => !order.includes(k)), ed = S.ui.edit;
@@ -629,7 +663,8 @@ VIEWS.home = () => {
     ${infoChips()}</section>
   ${ed ? `<div class="editbar"><p>Drag boxes to reorder them, or use the arrows. Remove the ones you don’t need.</p>
     ${hidden.length ? `<div class="chips"><span class="mute">Add a box:</span>${hidden.map(k => `<button class="btn ghost" data-act="boxAdd" data-k="${k}">${svg('plus')}${BOXES[k].title}</button>`).join('')}</div>` : ''}
-    <button class="btn ghost" data-act="boxReset" style="align-self:flex-start">Reset to default layout</button></div>` : ''}
+    <span class="chips"><button class="btn ghost" data-act="boxReset">Reset to default layout</button>${H() && S.guideHidden && GUIDE.some(g => !g.done()) ? `<button class="btn ghost" data-act="showGuide">Show getting started</button>` : ''}</span></div>` : ''}
+  ${guidePanel()}
   <div class="cards" id="homecards">${order.map(card).join('') || `<p class="empty">No boxes on your home page. Click Customise to add some.</p>`}</div>`;
 };
 
@@ -692,7 +727,7 @@ VIEWS.members = () => {
   <div class="tablewrap"><table class="stack"><thead><tr>${sortTh('name', 'Name')}${cols.map(k => sortTh(k, MCOLS[k].label)).join('')}</tr></thead>
   <tbody>${list.map(m => `<tr data-go="member-${m.id}" tabindex="0">
     <td><span class="who">${av(m.id)}<span><b>${esc(m.name)}</b><small>${esc(m.role)}</small></span></span></td>
-    ${cols.map(k => `<td>${MCOLS[k].cell(m)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">No members match.${q || st !== 'All' || tl !== 'All' ? ' <button class="linkbtn" data-act="mclear">Clear search and filters</button>' : ''}</td></tr>`}</tbody></table></div>`;
+    ${cols.map(k => `<td>${MCOLS[k].cell(m)}</td>`).join('')}</tr>`).join('') || (!S.members.length ? `<tr><td colspan="${cols.length + 1}" class="empty"><b>No members yet.</b> ${S.lead ? '' : 'Add them one by one with <b>Add member</b>, or bring them all in from a spreadsheet with <b>Import</b>.'}</td></tr>` : '') || `<tr><td colspan="${cols.length + 1}" class="empty">No members match.${q || st !== 'All' || tl !== 'All' ? ' <button class="linkbtn" data-act="mclear">Clear search and filters</button>' : ''}</td></tr>`}</tbody></table></div>`;
 };
 
 VIEWS.member = id => {
@@ -757,7 +792,18 @@ VIEWS.attendance = () => {
   : `<p class="empty">${all.length ? 'No events of this type on or before that date.' : 'No past events of this type yet.'}</p>`}`;
 };
 
-VIEWS.projects = () => `<div class="bar"><p class="mute">${S.lead ? `${S.projects.length} projects. You can update the ${S.lead.projects.length === 1 ? 'one' : 'ones'} you lead.` : `${S.projects.length} projects. Open one to update its status and tasks.`}</p><span class="grow"></span>${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button>`}</div>
+// The first time a project lead signs in: what they can see and do
+const leadWelcome = () => !S.lead || !S.leadWelcome ? '' : `<section class="panel guide" id="leadwelcome"><div class="guidehead"><div class="grow">
+  <h2>Welcome, ${esc(name(S.lead.memberId).split(' ')[0])}!</h2><p class="note">${esc(S.hub.name)} has made you a project lead on Hubkeeper. Here’s what you can do:</p></div></div>
+  <ul class="steps plain">
+    <li><span class="tick">${svg('projects')}</span><span class="grow"><b>Run your project</b><small class="mute">Update its status, add tasks, and assign them to your team${S.lead.projects.length ? `: ${S.projects.filter(p => S.lead.projects.includes(p.id)).map(p => esc(p.name)).join(', ')}` : ''}.</small></span></li>
+    <li><span class="tick">${svg('calendar')}</span><span class="grow"><b>Schedule project meetings</b><small class="mute">They go on the hub’s calendar, and your team is invited.</small></span></li>
+    <li><span class="tick">${svg('documents')}</span><span class="grow"><b>Keep your project’s files</b><small class="mute">In its folder on the Documents page, plus any folders the hub shares with project leads.</small></span></li>
+  </ul>
+  <p class="note">You see the hub’s projects and calendar while you lead an active project. Members’ details, attendance and messages stay with the hub’s leadership team.</p>
+  <div class="bar" style="margin:12px 0 0"><button class="btn" data-act="leadWelcomeOk">Got it</button></div></section>`;
+
+VIEWS.projects = () => `${leadWelcome()}<div class="bar"><p class="mute">${S.lead ? `${S.projects.length} projects. You can update the ${S.lead.projects.length === 1 ? 'one' : 'ones'} you lead.` : `${S.projects.length} projects. Open one to update its status and tasks.`}</p><span class="grow"></span>${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button>`}</div>
   <div class="board">${Object.keys(PSTATUS).map(s => { const list = S.projects.filter(p => p.status === s); return `<section class="lane"><h3><span>${s}</span><span class="mute">${list.length}</span></h3>
   ${list.map(p => { const d = p.tasks.filter(t => t.done).length, n = p.tasks.length; return `<a class="pcard" href="#project-${p.id}"><b>${esc(p.name)}${S.lead && mine(p) ? ` ${pill('You lead', 'acc')}` : ''}</b>
     <span class="meter"><span class="track"><i style="width:${n ? d / n * 100 : 0}%"></i></span><small>${d}/${n}</small></span>
@@ -1880,6 +1926,10 @@ const A = {
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
   undo: d => restoreItem(d.id),
+  guideGo: d => { const g = GUIDE.find(x => x.k === d.k); S.ui.pulse = { sel: g.pulse, start: Date.now(), until: Date.now() + 4200 }; if (location.hash === '#' + g.go) render(); else location.hash = g.go; },
+  hideGuide: () => { guideHide(true); render(); toast('Hidden. Bring it back any time from Customise on the Home page.'); },
+  showGuide: () => { guideHide(false); S.ui.edit = false; render(); },
+  leadWelcomeOk: () => { S.leadWelcome = false; db.sb.auth.updateUser({ data: { lead_welcomed: true } }).catch(() => {}); render(); },
   agreeTerms: async () => {
     const { error } = await db.sb.auth.updateUser({ data: termsAgreed() });
     if (error) return toast(`Couldn’t save that: ${error.message}`);
@@ -2229,6 +2279,7 @@ async function boot() {
     const me = await db.whoAmI();
     if (me) Object.assign(S, { admin: me.admin, email: me.user.email, provider: me.user.app_metadata?.provider || 'email' });
     if (me) S.needTerms = await checkTerms(me.user).catch(() => false);
+    if (me) { S.guideHidden = !!me.user.user_metadata?.guide_hidden; S.leadWelcome = !me.user.user_metadata?.lead_welcomed; }
     if (S.phase === 'recovery') { /* stay on the new-password page */ }
     else if (!me) S.phase = 'out';
     else if (!me.hub || me.hub.status === 'declined') {

@@ -472,3 +472,24 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .linkbtn.danger{color:var(--bad)}
 .note.terms{margin-top:14px}
 @media (max-width:760px){#termsbar,.delbanner{flex-wrap:wrap}}
+/* Getting started (Home) and the project lead welcome */
+.guide{margin:0 0 20px}
+.guidehead{display:flex;align-items:flex-start;gap:12px}
+.guidehead h2{margin:0 0 2px}
+.guidecount{white-space:nowrap;padding-top:4px;color:var(--mute)}.guidecount b{color:var(--ink)}
+.guidebar{display:block;margin:12px 0 4px}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.steps li:first-child{border-top:0}
+.steps b{display:block;font-weight:600}.steps small{display:block}
+.steps .tick{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center}
+.steps .tick svg{width:16px;height:16px}
+.steps li.ok .tick{background:var(--ok);border-color:var(--ok)}.steps li.ok .tick svg{stroke:#fff;stroke-width:3}
+.steps li.ok b{color:var(--mute);font-weight:500}
+.steps li.next .tick{border-color:var(--accent)}
+.steps.plain .tick{border:0;background:var(--pale)}.steps.plain .tick svg{stroke:var(--accent)}
+.steps .btn{flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.pulse{animation:pulse 1.4s ease-out 3;position:relative;z-index:1}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+@media (max-width:760px){.steps li{flex-wrap:wrap}.steps .btn{margin-left:42px}}
