@@ -19,5 +19,5 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 - [x] **10. Error alerts.** Get an email when the app breaks for someone, with the details needed to fix it.
 
 ## Smaller touches
-- [ ] Unread badges on Messages in the sidebar.
+- [x] Unread badges on Messages in the sidebar.
 - [ ] A pass over the busiest pages (attendance, calendar) on a phone screen.

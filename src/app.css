@@ -493,3 +493,6 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .pulse{animation:pulse 1.4s ease-out 3;position:relative;z-index:1}
 @keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
 @media (max-width:760px){.steps li{flex-wrap:wrap}.steps .btn{margin-left:42px}}
+/* Unread count on the phone's menu button */
+.icon.menu{position:relative}
+.mbadge{position:absolute;top:-4px;right:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#d92d20;color:#fff;font:700 12px/20px system-ui,sans-serif;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--bg)}

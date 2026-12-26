@@ -63,6 +63,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Terms of use (agreed when signing up; existing accounts asked once) | Working |
 | Account deletion (hub accounts only, after 7 days) | Working once set up (see "Deleting accounts" below) |
 | Getting started checklist on Home, and a welcome for project leads | Working |
+| Unread message counts (menu, phone menu button, browser tab, live notices) | Working |
 | Search across the app (header; Ctrl+K, ⌘K or /) | Working |
 | Download a hub's data as a spreadsheet (Account, Members and Attendance pages) | Working |
 | Recently deleted (Undo, and restore for 30 days) | Working once its database update is run (see "Recently deleted and backups" below) |

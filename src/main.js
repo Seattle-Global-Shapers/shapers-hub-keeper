@@ -337,30 +337,67 @@ function route() {
   render();
   if (changed) { $('#wrap').scrollTop = 0; window.scrollTo(0, 0); }
 }
+/* ---------- Unread messages ----------
+   Counted per conversation (db.loadConversations). Shown in the menu, on the phone's menu button, in the
+   browser tab's title and icon, and as a notice when a message arrives while you're on another page.
+   A conversation is only marked read while it's on screen in a tab you're looking at. */
+const unreadTotal = () => S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+const countLabel = n => n > 99 ? '99+' : String(n);
+let iconImg = null, iconShown = -1;
+function tabBadge() {
+  const n = S.auth ? unreadTotal() : 0;
+  const t = `${TITLES[S.ui.route.split('-')[0]] && S.auth ? TITLES[S.ui.route.split('-')[0]] + ' · ' : ''}Hubkeeper`;
+  document.title = n ? `(${countLabel(n)}) ${t}` : t;
+  if (n === iconShown) return; iconShown = n;
+  const links = document.querySelectorAll('link[rel=icon]');
+  if (!n) { links.forEach(l => { if (l.dataset.orig) l.href = l.dataset.orig; }); return; }
+  const draw = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+    g.drawImage(iconImg, 0, 0, 64, 64); g.beginPath(); g.arc(48, 16, 15, 0, 7); g.fillStyle = '#d92d20'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+    const url = c.toDataURL('image/png'); links.forEach(l => { l.dataset.orig ??= l.getAttribute('href'); l.href = url; }); };
+  if (iconImg?.complete) draw(); else { iconImg = new Image(); iconImg.onload = draw; iconImg.src = '/favicon-32.png?v=2'; }
+}
+const lookingAt = id => S.ui.route === 'messages' && document.visibilityState === 'visible' && (S.ui.conv || S.convs[0]?.id) === id;
+// A live update: reload the conversations, and say so if someone else wrote and it isn't on screen
+async function newMessage(row) {
+  const before = unreadTotal();
+  await refreshConvs(); render();
+  const c = row && S.convs.find(x => x.id === row.conversation_id);
+  if (c && row.sender_hub_id !== H() && !lookingAt(c.id) && unreadTotal() > before)
+    toast(`New message ${c.kind === 'channel' ? 'in All hubs' : `from ${c.name}`}`, null, { label: 'Open', act: 'conv', id: c.id, go: 'messages' });
+}
+
 function side() {
   const r = S.ui.route.split('-')[0];
   const active = k => r === k || (k === 'members' && r === 'member') || (k === 'projects' && r === 'project');
-  const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+  const unread = unreadTotal();
   return `<div class="brand">${logo(38)}<div><b>${esc(S.hub.name)} ${flag(S.hub.country)}</b><small>${S.lead ? `Project lead · ${esc(name(S.lead.memberId))}` : esc([S.hub.city, S.hub.country].filter(Boolean).join(', '))}</small></div></div>
-  <nav>${(S.lead ? NAV.filter(([k]) => LEAD_PAGES.includes(k)) : H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
+  <nav>${(S.lead ? NAV.filter(([k]) => LEAD_PAGES.includes(k)) : H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i aria-label="${unread} unread">${countLabel(unread)}</i>` : ''}</a>`).join('')}</nav>
   <div class="grow"></div>
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
 }
 const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
+// The conversation on screen is read: done before drawing, so the menu's count is already right
+function markOpenRead() {
+  if (S.ui.route !== 'messages' || document.visibilityState !== 'visible') return;
+  const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
+  if (c?.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
+}
 function render() {
+  if (S.auth) markOpenRead();
   const a = document.activeElement, keep = a?.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null;
   document.body.classList.toggle('out', !S.auth);
   const r = S.ui.route, base = r.split('-')[0];
   if (S.auth) {
     $('#side').innerHTML = side();
-    $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu">${svg('menu')}</button>${base !== (S.lead ? 'projects' : 'home') ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span>${H() || S.lead ? '<span class="gslot"></span>' : ''}<button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
+    $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu${unreadTotal() ? `, ${unreadTotal()} unread messages` : ''}">${svg('menu')}${unreadTotal() ? `<i class="mbadge" aria-hidden="true">${countLabel(unreadTotal())}</i>` : ''}</button>${base !== (S.lead ? 'projects' : 'home') ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span>${H() || S.lead ? '<span class="gslot"></span>' : ''}<button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
   }
   const v = VIEWS[base] || VIEWS.home;
   $('#main').innerHTML = termsBar() + (S.auth ? deletionBanner() : '') + v(r.slice(base.length + 1));
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (S.auth) mountSearch();
+  tabBadge();
   // Kept for a few seconds, so a page that redraws itself while loading (Account) keeps pointing
   if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
     if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
@@ -369,12 +406,13 @@ function render() {
     if (el) { el.scrollIntoView({ block: 'center' }); setTimeout(() => el.classList.remove('flash'), 2600); } }
   if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
 }
-function toast(msg, undo) {
+function toast(msg, undo, action) {
   const t = $('#toast'), host = dlg.open ? dlg : document.body; // inside an open dialog so it isn't hidden behind it
   if (t.parentNode !== host) host.append(t);
-  t.innerHTML = esc(msg) + (undo ? ` <button type="button" class="undo" data-act="undo" data-id="${esc(undo)}">Undo</button>` : '');
-  t.classList.toggle('acts', !!undo); t.classList.add('show');
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), undo ? 10000 : 3600);
+  t.innerHTML = esc(msg) + (undo ? ` <button type="button" class="undo" data-act="undo" data-id="${esc(undo)}">Undo</button>` : '')
+    + (action ? ` <button type="button" class="undo" data-act="toastGo" data-a="${esc(action.act)}" data-id="${esc(action.id)}" data-go="${esc(action.go)}">${esc(action.label)}</button>` : '');
+  t.classList.toggle('acts', !!(undo || action)); t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), undo || action ? 10000 : 3600);
 }
 
 // Put back something from Recently deleted. Upcoming one-off events that were in Google Calendar are
@@ -607,7 +645,7 @@ const BOXES = {
     S.folders.flatMap(f => f.files.map(x => ({ ...x, folder: f.name }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3)
       .map(f => `<div class="li"><span class="ftype">${esc(f.name.split('.').pop().slice(0, 4))}</span><span class="t"><b>${esc(f.name)}</b><small>${esc(f.folder)} · ${fmt(f.date, { day: 'numeric', month: 'short' })}</small></span></div>`).join('') || '<p class="mute">No documents yet.</p>' },
   messages: { title: 'Messages', icon: 'messages', href: 'messages', body: () => {
-    const unread = S.convs.reduce((a, c) => a + (c.unread || 0), 0);
+    const unread = unreadTotal();
     const last = S.convs.flatMap(c => c.msgs.map(m => ({ ...m, conv: c.name }))).sort((a, b) => b.at.localeCompare(a.at))[0];
     return `<p class="big">${unread}<small>unread</small></p>${last ? `<p class="mute"><b>${esc(last.from)}</b> in ${esc(last.conv)}: ${esc(last.text)}</p>` : ''}`;
   } },
@@ -876,7 +914,6 @@ VIEWS.documents = () => {
 
 VIEWS.messages = () => {
   const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
-  if (c && c.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
   const canPost = c && (c.kind !== 'channel' || (S.admin && !S.ui.asHub));
   const mine = (cv, m) => cv.kind === 'channel' ? m.from === 'Global admin' && m.hub === H() && S.admin && !S.ui.asHub : m.hub === H();
   const draft = S.ui.draft || ''; S.ui.draft = '';
@@ -884,7 +921,7 @@ VIEWS.messages = () => {
   <div class="msgs">
     <div class="list">${S.convs.map(x => { const l = x.msgs[x.msgs.length - 1]; return `<button class="conv${x === c ? ' on' : ''}" data-act="conv" data-id="${x.id}">
       <span class="logo" style="width:36px;height:36px;font-size:13px;${x.kind === 'channel' ? '' : 'background:var(--pale);color:var(--accent)'}">${x.kind === 'channel' ? '#' : esc(ini(x.name))}</span>
-      <span class="t"><b>${esc(x.name)}</b><small>${l ? esc(mine(x, l) ? 'You: ' + l.text : l.text) : 'No messages yet'}</small></span>${x.unread ? `<span class="badge">${x.unread}</span>` : ''}</button>`; }).join('')}</div>
+      <span class="t"><b>${esc(x.name)}</b><small>${l ? esc(mine(x, l) ? 'You: ' + l.text : l.text) : 'No messages yet'}</small></span>${x.unread ? `<span class="badge" aria-label="${x.unread} unread">${countLabel(x.unread)}</span>` : ''}</button>`; }).join('')}</div>
     ${c ? `<div class="thread"><header><b>${esc(c.name)}</b>${c.kind === 'channel' ? pill('Announcements', 'acc') : ''}${c.other && hubTz(c.other) && hubTz(c.other) !== myTz() ? ` <small class="tztag" title="${esc(hubTz(c.other))}">${esc(nowIn(hubTz(c.other)))} there now</small>` : ''}<span class="grow"></span>
         ${c.kind === 'channel' && S.admin ? `<label class="check" style="font-weight:400"><input type="checkbox" id="ashub" data-change="asHub"${S.ui.asHub ? ' checked' : ''}>Preview as a hub</label>` : ''}</header>
       <div class="feed">${c.msgs.map((m, i) => { const me = mine(c, m); const [d, t] = m.at.split('T'); return `<div class="msg${me ? ' me' : ''}"><small>${me ? 'You' : esc(m.from)} · ${fmt(d, { day: 'numeric', month: 'short' })}, ${time12(t)}</small><p>${esc(m.text)}</p>
@@ -1926,6 +1963,7 @@ const A = {
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
   undo: d => restoreItem(d.id),
+  toastGo: d => { $('#toast').classList.remove('show'); if (d.a === 'conv') S.ui.conv = d.id; if (location.hash === '#' + d.go) render(); else location.hash = d.go; },
   guideGo: d => { const g = GUIDE.find(x => x.k === d.k); S.ui.pulse = { sel: g.pulse, start: Date.now(), until: Date.now() + 4200 }; if (location.hash === '#' + g.go) render(); else location.hash = g.go; },
   hideGuide: () => { guideHide(true); render(); toast('Hidden. Bring it back any time from Customise on the Home page.'); },
   showGuide: () => { guideHide(false); S.ui.edit = false; render(); },
@@ -2326,7 +2364,7 @@ async function boot() {
       if (S.admin) Object.assign(S, await db.loadAdmin());
       if (!S.convs.some(c => c.id === S.ui.conv)) S.ui.conv = S.convs[0]?.id || '';
       syncReplies(true);
-      if (!S.lead) live ??= db.onNewMessage(() => refreshConvs().then(render).catch(console.error));
+      if (!S.lead) live ??= db.onNewMessage(p => newMessage(p?.new).catch(console.error));
     }
   } catch (err) {
     console.error(err);
@@ -2382,6 +2420,11 @@ function reportProblem(message, detail = '') {
 }
 window.addEventListener('error', e => reportProblem(e.message, e.error?.stack || `${e.filename}:${e.lineno}:${e.colno}`));
 window.addEventListener('unhandledrejection', e => reportProblem(e.reason?.message || String(e.reason), e.reason?.stack || JSON.stringify(e.reason)));
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !S?.auth || S.lead) return;
+  refreshConvs().then(() => { if (!dlg.open) render(); else tabBadge(); }).catch(() => {});
+});
 
 if (BUILD) {
   setInterval(checkVersion, 10 * 60000);
