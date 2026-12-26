@@ -345,7 +345,6 @@ function side() {
   <nav>${(S.lead ? NAV.filter(([k]) => LEAD_PAGES.includes(k)) : H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
   <div class="grow"></div>
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
-  ${S.lead ? `<button class="navbtn" data-act="myAccount">${svg('account')}<span>Your account</span></button>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
 }
 const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
@@ -441,7 +440,8 @@ function deletePanel() {
     : `<p class="note" style="margin-bottom:12px">Deletes the hub’s account and everything in it: members, attendance, projects, tasks, events, documents and files, and your conversations with other hubs. The hub is deleted 7 days after you ask, and you can change your mind until then.</p>
     <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="deleteHub">${svg('trash')}Delete this hub…</button></div>`}</section>`;
 }
-// Project leads, and accounts without an approved hub
+// Only for a hub email whose request is waiting or was declined. Project leads can't delete their
+// account themselves (their hub, or a global admin, can be asked); their access ends with their project.
 const deleteMineBtn = () => `<button type="button" class="linkbtn danger" data-act="deleteMine">Delete my account</button>`;
 
 /* ---------- Views ---------- */
@@ -511,7 +511,7 @@ VIEWS.register = () => {
   <label>Choose a password<input id="rpass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters"></label>
   <button class="btn ghost full" name="via" value="password">Register with email and password</button>`}
   <p class="err" id="regerr" role="alert"></p>
-  ${inside ? `<p class="note">Signed up by mistake? ${deleteMineBtn()}</p>` : ''}
+  ${inside && S.declined ? `<p class="note">Not registering again? ${deleteMineBtn()}</p>` : ''}
   <p class="note terms">By registering, you agree to Hubkeeper’s <a href="/terms.html" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy.html" target="_blank">Privacy policy</a>.</p>
 </form></div>`;
 };
@@ -548,15 +548,13 @@ VIEWS.notlead = () => { const want = leadFlow()?.email; return `<div class="auth
     If you used Continue with Google, choose the Google account with that address.</p>
   <button class="btn full" data-act="leadRetry">Sign out and try again</button>
   <button class="btn ghost full" data-act="recheck">Check again</button>
-  <p class="note">Registering a new hub instead? <button class="linkbtn" data-act="notLead">Continue to hub registration</button></p>
-  <p class="note">Created this account by mistake? ${deleteMineBtn()}</p></div></div>`; };
+  <p class="note">Registering a new hub instead? <button class="linkbtn" data-act="notLead">Continue to hub registration</button></p></div></div>`; };
 
 VIEWS.leadoff = () => `<div class="auth"><div class="authcard">
   <h1>No active project right now</h1>
   <p>You’re signed in as <b>${esc(S.email)}</b>, but you aren’t leading an active project at the moment, so there’s nothing to show. When your hub makes you the lead of a project again, sign in and it will open straight away.</p>
   <button class="btn full" data-act="recheck">Check again</button>
-  <button class="btn ghost full" data-act="signout">Sign out</button>
-  <p class="note">Don’t need this account any more? ${deleteMineBtn()}</p></div></div>`;
+  <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
 
 VIEWS.file = () => `<div class="auth"><div class="authcard"><h1 id="fileh">Opening the file…</h1><p id="fileinfo" class="mute" aria-live="polite">One moment.</p>
   <p class="note">Shared by a hub on Hubkeeper with an event invite.</p></div></div>`;
@@ -1900,10 +1898,7 @@ const A = {
       }, err => toast(err.message));
     } }),
   keepHub: () => db.files('cancelDeletion').then(() => { S.hub.deleteAfter = null; render(); toast('Good news: the hub won’t be deleted'); }, err => toast(err.message)),
-  myAccount: () => open('Your account', `<dl><dt>Signed in as</dt><dd>${esc(S.email)} (${S.provider === 'google' ? 'Google account' : 'email and password'})</dd></dl>
-    <p class="note" style="margin-top:12px">Your account only lets you see ${esc(S.hub.name)}’s projects and calendar while you lead one of its projects. Your hub keeps its own record of you as a member.</p>
-    <p class="note"><a href="/terms.html" target="_blank">Terms of use</a> · <a href="/privacy.html" target="_blank">Privacy policy</a></p>`, { ok: '', left: deleteMineBtn() }),
-  deleteMine: () => open('Delete your account?', `<p>This deletes your Hubkeeper sign-in (${esc(S.email)}) straight away. ${S.lead ? `Your project and everything in ${esc(S.hub.name)} stays as it is: it belongs to the hub. The hub keeps its member record of you; ask the hub if you want that changed.` : S.phase === 'pending' || S.phase === 'submitted' ? 'Your request to register a hub is withdrawn.' : 'Nothing else is affected.'}</p>
+  deleteMine: () => open('Delete your account?', `<p>This deletes your Hubkeeper sign-in (${esc(S.email)}) straight away. ${S.declined ? 'Nothing else is affected.' : 'Your request to register the hub is withdrawn.'}</p>
     <p>You can create a new account later if you need one.</p>`, { ok: 'Delete my account', danger: true, cb: () => {
       db.files('deleteAccount').then(() => db.sb.auth.signOut().catch(() => {})).then(() => { localStorage.removeItem(LEADFLOW); location.hash = 'welcome'; boot(); setTimeout(() => toast('Your account was deleted'), 300); }, err => toast(err.message));
     } }),

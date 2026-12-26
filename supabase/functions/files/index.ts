@@ -260,8 +260,8 @@ async function brevoCheck() {
 
 /* ---------- Deleting accounts ----------
    A hub is deleted 7 days after it asks, so a mistake (or someone misusing the shared login) can be undone:
-   the hub sees a banner with "Keep the hub", and gets an email. Project leads' accounts hold none of the
-   hub's information, so they're deleted straight away. */
+   the hub sees a banner with "Keep the hub", and gets an email. Only hub accounts (the hub's shared email)
+   can delete anything: project leads can't delete their accounts themselves. */
 const DELETE_DAYS = 7;
 async function signedInUser(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -298,11 +298,12 @@ async function cancelDeletion(req: Request) {
   must(await db.from('hubs').update({ delete_after: null }).eq('user_id', user.id));
   return { ok: true };
 }
-// A project lead, or an account without an approved hub (a request waiting or declined goes with it)
+// A hub email whose request to register is waiting or was declined (the request goes with it)
 async function deleteAccount(req: Request) {
   const user = await signedInUser(req);
-  const hub = must(await db.from('hubs').select('id').eq('user_id', user.id).eq('status', 'approved').maybeSingle());
-  if (hub) throw new Problem('This is a hub’s account. Use “Delete this hub” on the Account page instead.', 409);
+  const hub = must(await db.from('hubs').select('id, status').eq('user_id', user.id).maybeSingle()) as { status: string } | null;
+  if (hub?.status === 'approved') throw new Problem('This is a hub’s account. Use “Delete this hub” on the Account page instead.', 409);
+  if (!hub) throw new Problem('Only a hub’s own account can be deleted here. Project leads: ask your hub, or email seattleshapers@gmail.com.', 403);
   if (must(await db.from('admins').select('user_id').eq('user_id', user.id).maybeSingle())) throw new Problem('Global admins’ accounts can’t be deleted here. Ask another global admin to remove you first.', 409);
   must(await db.auth.admin.deleteUser(user.id));
   return { ok: true };

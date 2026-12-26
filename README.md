@@ -61,7 +61,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | Project leads with their own sign-in | Working (see "Project leads" below) |
 | Error alerts (Problems on the Global admin page, emails to global admins) | Working once set up (see "Error alerts" below) |
 | Terms of use (agreed when signing up; existing accounts asked once) | Working |
-| Account deletion (hubs after 7 days; project leads straight away) | Working once set up (see "Deleting accounts" below) |
+| Account deletion (hub accounts only, after 7 days) | Working once set up (see "Deleting accounts" below) |
 | Search across the app (header; Ctrl+K, ⌘K or /) | Working |
 | Download a hub's data as a spreadsheet (Account, Members and Attendance pages) | Working |
 | Recently deleted (Undo, and restore for 30 days) | Working once its database update is run (see "Recently deleted and backups" below) |
@@ -298,9 +298,10 @@ Setting it up:
   cancels its Google connection with Google, then deletes its sign-in, which takes every record of the
   hub with it (including its conversations with other hubs). The only global admin can't delete their
   hub account.
-- **A project lead** uses "Your account" in the menu; **an account without an approved hub** has a
-  "Delete my account" link on its waiting screens. These are deleted straight away; the hub's
-  information isn't affected.
+- **Only hub accounts** (the hub's shared email) can delete. A hub email whose request is waiting or
+  was declined has "Delete my account" on its screen (deleted straight away). Project leads can't
+  delete their accounts themselves: they ask their hub or email seattleshapers@gmail.com, and their
+  access ends anyway when they stop leading an active project.
 - Backups age out on their usual schedule (14 daily, 12 monthly) and are never used to bring a
   deleted hub back.
 
