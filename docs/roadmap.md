@@ -20,4 +20,4 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 
 ## Smaller touches
 - [x] Unread badges on Messages in the sidebar.
-- [ ] A pass over the busiest pages (attendance, calendar) on a phone screen.
+- [x] A pass over the busiest pages (attendance, calendar) on a phone screen.

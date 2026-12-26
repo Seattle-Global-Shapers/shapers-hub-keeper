@@ -496,3 +496,33 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 /* Unread count on the phone's menu button */
 .icon.menu{position:relative}
 .mbadge{position:absolute;top:-4px;right:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#d92d20;color:#fff;font:700 12px/20px system-ui,sans-serif;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+/* Phone pass */
+/* Two columns wide only when two columns fit (300px each + gap), whatever the screen */
+.cols:has(>.span2){container-type:inline-size}
+.span2{grid-column:span 2}
+@container (max-width:617px){.span2{grid-column:1/-1}}
+/* Phone pass: table cards, notes, tap sizes, the search box */
+@media(max-width:600px){
+  .stack td:first-child{padding-inline-start:14px;font-size:15px}
+  .stack td:first-child::before{content:none}
+  .stack td.empty{padding-inline-start:14px}.stack td.empty::before{content:none}
+}
+.sync{display:block}
+.sync .dot{display:inline-block;margin-right:8px;vertical-align:1px}
+.task input[type=checkbox]{flex:none;width:22px;height:22px;margin:0;cursor:pointer}
+@media(max-width:760px){
+  .gsfield input,#gq{font-size:16px}
+  .backbtn{min-width:44px;justify-content:center}
+  .back{padding:10px 12px 10px 0;margin-bottom:4px}
+  label.check{min-height:32px;align-items:center}label.check input{margin-top:0}
+  .checks label{min-height:36px}
+  .task input[type=checkbox]{width:24px;height:24px}
+  .card.edit .tools .icon{min-width:40px;min-height:40px}
+  .guidehead{flex-wrap:wrap}.guidehead .grow{flex:1 1 0;min-width:0}.guidecount{order:3;flex:1 1 100%;padding-top:0}
+  .steps li .grow{flex:1 1 calc(100% - 42px)}
+  .steps li .btn{margin-left:42px}
+}
+.daylist{display:flex;flex-direction:column;gap:8px}
+.daylist .li{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;color:inherit;min-height:56px}
+.daylist .daybar{flex:none;width:5px;align-self:stretch;border-radius:4px;background:var(--c)}
+.daylist .t b{display:block}.daylist .t small{color:var(--mute)}

@@ -383,6 +383,13 @@ function markOpenRead() {
   const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
   if (c?.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
 }
+// On phones, table rows become cards: each value shows its column's name (from the table's headings)
+function labelCells() {
+  document.querySelectorAll('table.stack').forEach(t => {
+    const heads = [...t.querySelectorAll('thead th')].map((th, i) => i ? th.textContent.replace(/[↕↑↓▲▼]/g, '').trim() : '');
+    t.querySelectorAll('tbody tr').forEach(tr => [...tr.children].forEach((td, i) => { if (td.colSpan === 1 && heads[i] && !td.hasAttribute('data-l')) td.dataset.l = heads[i]; }));
+  });
+}
 function render() {
   if (S.auth) markOpenRead();
   const a = document.activeElement, keep = a?.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null;
@@ -398,6 +405,7 @@ function render() {
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (S.auth) mountSearch();
   tabBadge();
+  labelCells();
   // Kept for a few seconds, so a page that redraws itself while loading (Account) keeps pointing
   if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
     if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
@@ -856,7 +864,7 @@ VIEWS.project = id => {
     ${can ? `<label>Status<select id="projstatus-${id}" data-change="projStatus" data-id="${id}">${opts(Object.keys(PSTATUS), p.status)}</select></label>` : pill(p.status, 'gray')}</section>
   ${can ? `<div class="bar"><button class="btn ghost" data-act="projectForm" data-id="${id}">Edit project</button><button class="btn ghost" data-act="eventForm" data-project="${id}">${svg('calendar')}Schedule meeting</button>${S.lead ? '' : `<button class="btn ghost danger" data-act="delProject" data-id="${id}">${svg('trash')}Delete</button>`}</div>` : `<p class="note" style="margin-bottom:16px">You can see this project. Only its lead and the hub’s leadership can change it.</p>`}
   <div class="cols">
-    <section class="panel" style="grid-column:span 2;min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
+    <section class="panel span2" style="min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
       <div class="track" style="margin-bottom:14px"><i style="width:${n ? d / n * 100 : 0}%"></i></div>
       ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}${S.ui.flash === t.id ? ' flash' : ''}" id="task-${t.id}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''}${ro} aria-label="Done: ${esc(t.title)}">
         <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
@@ -1959,7 +1967,17 @@ const A = {
     location.hash = 'projects';
   }),
   delTask: d => { const p = proj(d.p); p.tasks = p.tasks.filter(t => t.id !== d.t); render(); save(() => db.deleteTask(d.t), 'Task deleted'); },
-  eventForm: d => { if (S.auth) eventForm(null, { date: d.date, project: d.project }); },
+  eventForm: d => {
+    if (!S.auth) return;
+    // On a phone the month view shows events as thin bars, so tapping a day with events lists them first
+    const evs = d.date && !d.project && matchMedia('(max-width:700px)').matches ? sorted().filter(e => e.date === d.date) : [];
+    if (!evs.length) return eventForm(null, { date: d.date, project: d.project });
+    const canAdd = !(S.lead && !S.lead.projects.length);
+    open(fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' }), `<div class="daylist">${evs.map(e => `<button type="button" class="li" data-act="viewEvent" data-id="${e.id}" style="--c:${ETYPES[e.type] || ETYPES.Other}">
+      <span class="daybar"></span><span class="t"><b>${esc(e.title)}</b><small>${esc(e.type)} · ${time12(e.start)}–${time12(e.end)}${where(e) ? ` · ${esc(where(e))}` : ''}</small></span></button>`).join('')}</div>`,
+      { ok: '', left: canAdd ? `<button type="button" class="btn ghost" data-act="dayNew" data-date="${d.date}">${svg('plus')}New event on this day</button>` : '' });
+  },
+  dayNew: d => { dlg.close(); eventForm(null, { date: d.date }); },
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
   undo: d => restoreItem(d.id),
