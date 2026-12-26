@@ -345,6 +345,7 @@ function side() {
   <nav>${(S.lead ? NAV.filter(([k]) => LEAD_PAGES.includes(k)) : H() ? NAV : NAV.filter(([k]) => k === 'messages')).map(([k, l]) => `<a href="#${k}" class="${active(k) ? 'on' : ''}"${active(k) ? ' aria-current="page"' : ''}>${svg(k)}<span>${l}</span>${k === 'messages' && unread ? `<i>${unread}</i>` : ''}</a>`).join('')}</nav>
   <div class="grow"></div>
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
+  ${S.lead ? `<button class="navbtn" data-act="myAccount">${svg('account')}<span>Your account</span></button>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
 }
 const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
@@ -357,7 +358,7 @@ function render() {
     $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu">${svg('menu')}</button>${base !== (S.lead ? 'projects' : 'home') ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span>${H() || S.lead ? '<span class="gslot"></span>' : ''}<button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
   }
   const v = VIEWS[base] || VIEWS.home;
-  $('#main').innerHTML = v(r.slice(base.length + 1));
+  $('#main').innerHTML = termsBar() + (S.auth ? deletionBanner() : '') + v(r.slice(base.length + 1));
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (S.auth) mountSearch();
@@ -405,6 +406,44 @@ dform.addEventListener('submit', e => {
 });
 dform.addEventListener('click', e => { if (e.target.closest('[data-close]')) dlg.close(); });
 
+/* ---------- Terms of use ----------
+   Agreeing is recorded on the account (its user details): when signing up with email, straight away;
+   with Google, from the register or lead page, at the first sign-in. Accounts that haven't agreed to
+   this version yet (made before the terms existed, or after they change) see a bar asking them to. */
+const TERMS_VERSION = '2026-12-27';
+const termsAgreed = () => ({ terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() });
+function noteTermsAgreed() { if (['register', 'lead'].includes(S.ui.route.split('-')[0])) localStorage.setItem('hk.terms', TERMS_VERSION); }
+async function checkTerms(user) {
+  if (user.user_metadata?.terms_version === TERMS_VERSION) return false;
+  if (localStorage.getItem('hk.terms') === TERMS_VERSION) {
+    localStorage.removeItem('hk.terms');
+    return !!(await db.sb.auth.updateUser({ data: termsAgreed() })).error;
+  }
+  return true;
+}
+// At the top of the page (not floating), so it never covers buttons such as Undo
+function termsBar() {
+  if (!S.needTerms || !['in', 'pending', 'leadoff'].includes(S.phase)) return '';
+  return `<div id="termsbar" role="region" aria-label="Terms of use"><span>Hubkeeper now has <a href="/terms.html" target="_blank">Terms of use</a>. Please read them, along with the updated <a href="/privacy.html" target="_blank">Privacy policy</a>, and agree to keep using Hubkeeper.</span>
+    <button type="button" class="btn sm" data-act="agreeTerms">I agree</button></div>`;
+}
+
+/* ---------- Deleting accounts ---------- */
+// While a hub is waiting to be deleted, every page says so, with a way to keep it
+function deletionBanner() {
+  if (!H() || !S.hub.deleteAfter) return '';
+  return `<div class="delbanner" role="alert">${svg('trash')}<span><b>${esc(S.hub.name)} will be deleted on ${fmt(S.hub.deleteAfter.slice(0, 10))}</b>, with everything in it. Download a spreadsheet from the Account page first if you want a copy.</span>
+    <button type="button" class="btn sm" data-act="keepHub">Keep the hub</button></div>`;
+}
+function deletePanel() {
+  return `<section class="panel dangerzone" id="delete-hub"><h2>Delete this hub</h2>
+    ${S.hub.deleteAfter ? `<p>This hub will be deleted on <b>${fmt(S.hub.deleteAfter.slice(0, 10))}</b>.</p><div class="bar" style="margin:12px 0 0"><button class="btn" data-act="keepHub">Keep the hub</button></div>`
+    : `<p class="note" style="margin-bottom:12px">Deletes the hub’s account and everything in it: members, attendance, projects, tasks, events, documents and files, and your conversations with other hubs. The hub is deleted 7 days after you ask, and you can change your mind until then.</p>
+    <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="deleteHub">${svg('trash')}Delete this hub…</button></div>`}</section>`;
+}
+// Project leads, and accounts without an approved hub
+const deleteMineBtn = () => `<button type="button" class="linkbtn danger" data-act="deleteMine">Delete my account</button>`;
+
 /* ---------- Views ---------- */
 const VIEWS = {};
 
@@ -426,7 +465,7 @@ VIEWS.welcome = () => {
       <li>${svg('documents')}Document cabinet</li><li>${svg('messages')}Hub messaging</li>
     </ul>
     <div class="cta"><a class="btn" href="#login">Sign in</a><a class="btn ghost" href="#register">Register your hub</a></div>
-    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account. <a href="/privacy.html">Privacy policy</a></small>
+    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account. <a href="/terms.html">Terms of use</a> · <a href="/privacy.html">Privacy policy</a></small>
   </section>
   <section class="art" aria-hidden="true">
     <div class="mock">
@@ -472,6 +511,8 @@ VIEWS.register = () => {
   <label>Choose a password<input id="rpass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters"></label>
   <button class="btn ghost full" name="via" value="password">Register with email and password</button>`}
   <p class="err" id="regerr" role="alert"></p>
+  ${inside ? `<p class="note">Signed up by mistake? ${deleteMineBtn()}</p>` : ''}
+  <p class="note terms">By registering, you agree to Hubkeeper’s <a href="/terms.html" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy.html" target="_blank">Privacy policy</a>.</p>
 </form></div>`;
 };
 
@@ -494,6 +535,7 @@ VIEWS.lead = arg => {
   <label>Choose a password<input id="lepass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" required></label>
   <button class="btn full">Create account</button>
   <p class="err" id="leaderr" role="alert"></p>
+  <p class="note terms">By creating an account, you agree to Hubkeeper’s <a href="/terms.html" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy.html" target="_blank">Privacy policy</a>.</p>
   <p class="note">Already have an account? <a href="#login">Sign in</a>.</p>
 </form></div>`;
 };
@@ -506,13 +548,15 @@ VIEWS.notlead = () => { const want = leadFlow()?.email; return `<div class="auth
     If you used Continue with Google, choose the Google account with that address.</p>
   <button class="btn full" data-act="leadRetry">Sign out and try again</button>
   <button class="btn ghost full" data-act="recheck">Check again</button>
-  <p class="note">Registering a new hub instead? <button class="linkbtn" data-act="notLead">Continue to hub registration</button></p></div></div>`; };
+  <p class="note">Registering a new hub instead? <button class="linkbtn" data-act="notLead">Continue to hub registration</button></p>
+  <p class="note">Created this account by mistake? ${deleteMineBtn()}</p></div></div>`; };
 
 VIEWS.leadoff = () => `<div class="auth"><div class="authcard">
   <h1>No active project right now</h1>
   <p>You’re signed in as <b>${esc(S.email)}</b>, but you aren’t leading an active project at the moment, so there’s nothing to show. When your hub makes you the lead of a project again, sign in and it will open straight away.</p>
   <button class="btn full" data-act="recheck">Check again</button>
-  <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
+  <button class="btn ghost full" data-act="signout">Sign out</button>
+  <p class="note">Don’t need this account any more? ${deleteMineBtn()}</p></div></div>`;
 
 VIEWS.file = () => `<div class="auth"><div class="authcard"><h1 id="fileh">Opening the file…</h1><p id="fileinfo" class="mute" aria-live="polite">One moment.</p>
   <p class="note">Shared by a hub on Hubkeeper with an event invite.</p></div></div>`;
@@ -521,7 +565,8 @@ VIEWS.submitted = () => `<div class="auth"><div class="authcard">
   <h1>Thanks, request sent</h1>
   <p>A global admin will review <b>${esc(S.hub.name)}</b>, usually within a few days. Sign in again any time to check: once it’s approved, your hub opens straight away.</p>
   <button class="btn full" data-act="recheck">Check again</button>
-  <button class="btn ghost full" data-act="signout">Sign out</button></div></div>`;
+  <button class="btn ghost full" data-act="signout">Sign out</button>
+  <p class="note">Changed your mind? ${deleteMineBtn()} (this withdraws the request).</p></div></div>`;
 
 VIEWS.reset = () => `<div class="auth"><form class="authcard" data-form="newpass">
   <h1>Choose a new password</h1>
@@ -853,7 +898,9 @@ VIEWS.account = () => {
     <section class="panel"><h2>Security and handover</h2>
       <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
       <p class="note" style="margin:12px 0">When leadership changes: pass on the hub email login and its backup codes, change the password, then sign out all devices so last year’s team is logged out.</p>
-      <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="signoutAll">${svg('lock')}Sign out of all devices</button></div></section>
+      <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="signoutAll">${svg('lock')}Sign out of all devices</button></div>
+      <p class="note" style="margin-top:12px"><a href="/terms.html" target="_blank">Terms of use</a> · <a href="/privacy.html" target="_blank">Privacy policy</a></p></section>
+    ${deletePanel()}
   </div></div>`;
 };
 
@@ -1759,6 +1806,7 @@ async function mountGoogle() {
   slots.forEach(el => { const w = Math.min(400, Math.max(200, el.clientWidth || 320)); el.innerHTML = ''; window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'center', width: w }); });
 }
 async function googleDone({ credential }) {
+  noteTermsAgreed();
   // On the register page, keep the hub details so the request is sent once signed in
   const f = $('form[data-form=register]');
   if (f) {
@@ -1782,6 +1830,7 @@ async function google() {
   // With Google's own button set up, the redirect to Supabase's address isn't registered with Google
   // (Google's verification only allows domains the hub owns), so ask for a reload instead
   if (GOOGLE_ID) return toast('Google’s sign-in button didn’t load. Check your connection, turn off any blocker for this site, and reload the page.');
+  noteTermsAgreed();
   const { error } = await db.sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } });
   if (error) toast(error.message);
 }
@@ -1833,6 +1882,31 @@ const A = {
   viewEvent: d => viewEvent(d.id),
   editEvent: d => { dlg.close(); eventForm(d.id); },
   undo: d => restoreItem(d.id),
+  agreeTerms: async () => {
+    const { error } = await db.sb.auth.updateUser({ data: termsAgreed() });
+    if (error) return toast(`Couldn’t save that: ${error.message}`);
+    S.needTerms = false; render(); toast('Thanks!');
+  },
+  deleteHub: () => open('Delete this hub?', `<p>This deletes <b>${esc(S.hub.name)}</b> and everything in it: members, attendance, projects, tasks, events, documents and stored files, and your conversations with other hubs. The Google connection is removed too. Project leads lose access.</p>
+    <p>It happens <b>7 days</b> from now. Until then everything works as normal, every page shows a “Keep the hub” button, and we email ${esc(S.email)} to confirm. After that it can’t be undone.</p>
+    <p class="note">Want a copy? <button type="button" class="linkbtn" data-act="exportHub">Download a spreadsheet</button> first.</p>
+    <label>Type the hub’s name, <b>${esc(S.hub.name)}</b>, to confirm<input id="del-name" name="name" autocomplete="off" required></label>`,
+    { ok: 'Delete in 7 days', danger: true, cb: fd => {
+      const typed = String(fd.get('name') || '').trim();
+      if (typed.toLowerCase() !== S.hub.name.trim().toLowerCase()) { toast(`Type ${S.hub.name} exactly to confirm`); return false; }
+      db.files('scheduleDeletion', { name: typed }).then(r => {
+        S.hub.deleteAfter = r.delete_after; render();
+        toast(`${S.hub.name} will be deleted on ${fmt(r.delete_after.slice(0, 10))}${r.emailed ? '. We’ve emailed you to confirm.' : ''}`);
+      }, err => toast(err.message));
+    } }),
+  keepHub: () => db.files('cancelDeletion').then(() => { S.hub.deleteAfter = null; render(); toast('Good news: the hub won’t be deleted'); }, err => toast(err.message)),
+  myAccount: () => open('Your account', `<dl><dt>Signed in as</dt><dd>${esc(S.email)} (${S.provider === 'google' ? 'Google account' : 'email and password'})</dd></dl>
+    <p class="note" style="margin-top:12px">Your account only lets you see ${esc(S.hub.name)}’s projects and calendar while you lead one of its projects. Your hub keeps its own record of you as a member.</p>
+    <p class="note"><a href="/terms.html" target="_blank">Terms of use</a> · <a href="/privacy.html" target="_blank">Privacy policy</a></p>`, { ok: '', left: deleteMineBtn() }),
+  deleteMine: () => open('Delete your account?', `<p>This deletes your Hubkeeper sign-in (${esc(S.email)}) straight away. ${S.lead ? `Your project and everything in ${esc(S.hub.name)} stays as it is: it belongs to the hub. The hub keeps its member record of you; ask the hub if you want that changed.` : S.phase === 'pending' || S.phase === 'submitted' ? 'Your request to register a hub is withdrawn.' : 'Nothing else is affected.'}</p>
+    <p>You can create a new account later if you need one.</p>`, { ok: 'Delete my account', danger: true, cb: () => {
+      db.files('deleteAccount').then(() => db.sb.auth.signOut().catch(() => {})).then(() => { localStorage.removeItem(LEADFLOW); location.hash = 'welcome'; boot(); setTimeout(() => toast('Your account was deleted'), 300); }, err => toast(err.message));
+    } }),
   copyProblem: d => {
     const p = S.problems.find(x => x.id === d.id);
     const text = [`Hubkeeper problem: ${p.message}`, `Where: ${PROBLEM_SOURCE[p.source] || p.source}${p.page ? `, ${p.source === 'app' ? 'page' : 'action'} "${p.page}"` : ''}${p.hubs?.name ? `, ${p.hubs.name}` : ''}`,
@@ -2028,7 +2102,7 @@ const FORMS = {
     if (!email || !password) return authError('#regerr', 'Enter the hub email and a password, or use Continue with Google.');
     // The hub details are stored on the account too, so the request still goes through if the
     // confirmation link is opened on another device or browser
-    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here(), data: { pending_hub: hub } } });
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here(), data: { pending_hub: hub, ...termsAgreed() } } });
     if (error) return authError('#regerr', error);
     if (data.session) return boot();
     open('Confirm the hub email', `<p>We sent a link to <b>${esc(email)}</b>. Open it to confirm the address, then sign in. Your request is sent when you first sign in.</p>`, { ok: '' });
@@ -2040,7 +2114,7 @@ const FORMS = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return authError('#leaderr', 'Enter your email address (the one your hub has for you).');
     if (password.length < 10) return authError('#leaderr', `Choose a password of at least 10 characters (that one has ${password.length}).`);
     authError('#leaderr', ''); btn.disabled = true; btn.textContent = 'Creating your account…';
-    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here() } }).catch(err => ({ error: err }));
+    const { data, error } = await db.sb.auth.signUp({ email, password, options: { emailRedirectTo: here(), data: termsAgreed() } }).catch(err => ({ error: err }));
     btn.disabled = false; btn.textContent = 'Create account';
     if (error) return authError('#leaderr', /already registered/i.test(error.message) ? 'There’s already an account with that email. Sign in instead (or use “Forgot your password?”).' : error);
     if (data.session) return boot();
@@ -2159,6 +2233,7 @@ async function boot() {
   try {
     const me = await db.whoAmI();
     if (me) Object.assign(S, { admin: me.admin, email: me.user.email, provider: me.user.app_metadata?.provider || 'email' });
+    if (me) S.needTerms = await checkTerms(me.user).catch(() => false);
     if (S.phase === 'recovery') { /* stay on the new-password page */ }
     else if (!me) S.phase = 'out';
     else if (!me.hub || me.hub.status === 'declined') {

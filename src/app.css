@@ -462,3 +462,13 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .problist b{display:block;font-weight:600;word-break:break-word}.problist small{display:block}
 .problist .grow{min-width:min(100%,280px)}
 .problist .btn{padding:6px 14px;font-size:14px}
+/* Terms of use bar, and a hub waiting to be deleted */
+#termsbar{display:flex;align-items:center;gap:14px;margin:0 0 18px;padding:12px 16px;border-radius:12px;background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+#termsbar span{flex:1}#termsbar .btn{flex:none}
+.auth #termsbar{max-width:520px;margin:0 auto 16px}
+.delbanner{display:flex;align-items:center;gap:12px;margin:0 0 18px;padding:12px 16px;border-radius:12px;background:color-mix(in srgb,var(--bad) 10%,transparent);border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);color:var(--ink,inherit)}
+.delbanner svg{flex:none;width:20px;height:20px;stroke:var(--bad)}.delbanner span{flex:1}.delbanner .btn{flex:none}
+.dangerzone{border-color:color-mix(in srgb,var(--bad) 35%,var(--line))}
+.linkbtn.danger{color:var(--bad)}
+.note.terms{margin-top:14px}
+@media (max-width:760px){#termsbar,.delbanner{flex-wrap:wrap}}

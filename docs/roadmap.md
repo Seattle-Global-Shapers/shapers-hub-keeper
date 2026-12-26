@@ -14,8 +14,8 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 - [ ] **7. First-time guidance.** A short checklist for a new hub: add members, connect Google, create the first event.
 
 ## Trust and accounts
-- [ ] **8. Terms of use.** A terms page next to the privacy policy.
-- [ ] **9. Account deletion.** A hub can delete its own account and data.
+- [x] **8. Terms of use.** A terms page next to the privacy policy.
+- [x] **9. Account deletion.** A hub can delete its own account and data.
 - [x] **10. Error alerts.** Get an email when the app breaks for someone, with the details needed to fix it.
 
 ## Smaller touches

@@ -60,6 +60,8 @@ Each hub's leadership team signs in with the hub's shared account and can:
 | File uploads (Cloudflare R2) | Working once R2 is set up (see "File storage" below) |
 | Project leads with their own sign-in | Working (see "Project leads" below) |
 | Error alerts (Problems on the Global admin page, emails to global admins) | Working once set up (see "Error alerts" below) |
+| Terms of use (agreed when signing up; existing accounts asked once) | Working |
+| Account deletion (hubs after 7 days; project leads straight away) | Working once set up (see "Deleting accounts" below) |
 | Search across the app (header; Ctrl+K, ⌘K or /) | Working |
 | Download a hub's data as a spreadsheet (Account, Members and Attendance pages) | Working |
 | Recently deleted (Undo, and restore for 30 days) | Working once its database update is run (see "Recently deleted and backups" below) |
@@ -287,6 +289,31 @@ Setting it up:
    sign-in addresses, and `ALERT_FROM` for another sender on an authenticated domain.
 4. To try it, run `select public.report_error('app', 'Test alert, please ignore');` in the SQL
    editor. It shows on the Global admin page straight away, and the email arrives at the next :17.
+
+## Deleting accounts
+
+- **A hub** uses "Delete this hub" on its Account page and types its name to confirm. It's deleted
+  7 days later. Until then every page shows a banner with "Keep the hub", and the hub is emailed
+  (through Brevo, if `BREVO_API_KEY` is set). The nightly run deletes the hub's stored files from R2,
+  cancels its Google connection with Google, then deletes its sign-in, which takes every record of the
+  hub with it (including its conversations with other hubs). The only global admin can't delete their
+  hub account.
+- **A project lead** uses "Your account" in the menu; **an account without an approved hub** has a
+  "Delete my account" link on its waiting screens. These are deleted straight away; the hub's
+  information isn't affected.
+- Backups age out on their usual schedule (14 daily, 12 monthly) and are never used to bring a
+  deleted hub back.
+
+Setting it up: run `supabase/migrations/20270102000000_account_deletion.sql` in the SQL editor, and
+deploy the new `supabase/functions/files/index.ts` to the `files` function.
+
+## Terms of use
+
+`public/terms.html`, linked from the welcome, sign-up, Account and privacy pages. Signing up counts as
+agreeing (stated under the sign-up buttons), and is recorded on the account (`terms_version` in its
+user details). Accounts that haven't agreed to the current version see a banner with "I agree". When
+the terms change in a way that matters, update the page and `TERMS_VERSION` in `src/main.js`, and
+everyone is asked again.
 
 ## Project leads
 

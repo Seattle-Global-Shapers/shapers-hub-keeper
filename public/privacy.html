@@ -17,7 +17,7 @@
 <body>
 <p><a href="/">← Hubkeeper</a></p>
 <h1>Privacy policy</h1>
-<p class="mute">Last updated 23 December 2026</p>
+<p class="mute">Last updated 27 December 2026</p>
 
 <p>Hubkeeper (hubkeeper.org) is a free tool that Global Shapers hubs use to run their hub: members,
 attendance, projects, events, documents and messages between hubs. It is run by volunteers of the
@@ -92,7 +92,8 @@ services below that run Hubkeeper, or where the law requires it.</p>
 <h2>Where it’s stored</h2>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
-by Brevo, which receives only the hub’s email address and the message. Files uploaded to Documents
+by Brevo, which receives only the recipient’s email address and the message. Brevo also sends
+Hubkeeper’s own notices (a confirmation when a hub asks to be deleted, and error alerts to the global admins). Files uploaded to Documents
 are stored privately with Cloudflare R2, and in Hubkeeper only the hub that uploaded them can open them.
 The exception is a file the hub attaches to an event: the invite includes a link to it, and anyone with
 that link can open the file for as long as it stays attached to the event. Removing it from the event,
@@ -104,10 +105,25 @@ Information is sent over encrypted connections.</p>
 information. They only do so when a hub asks for help, or for security or legal reasons.</p>
 
 <h2>Keeping and deleting information</h2>
-<p>A hub can change or remove its members, projects, events and other records at any time. To close a
-hub’s account and delete all of its information, email us from the hub’s email address and we will
-do it within 30 days. Members who want their information changed or removed can ask their hub, or
-contact us.</p>
+<p>A hub can change or remove its members, projects, events and other records at any time. Deleted
+records stay in “Recently deleted” on the Account page for 30 days, so mistakes can be undone, and are
+then deleted for good.</p>
+<p>A hub can delete its account with “Delete this hub” on the Account page. Seven days later (so it can
+change its mind), the hub’s account and all of its information are deleted: members, attendance,
+projects, events, documents and stored files, its conversations with other hubs, and its Google
+connection, which is also cancelled with Google. A project lead can delete their own account at any time
+with “Your account” in the menu; it is deleted straight away.</p>
+<p>Hubkeeper’s database is backed up every night to private storage, so information can be recovered
+after a mistake or a fault. Backups are kept for up to 14 days, plus one a month for up to 12 months,
+and are then deleted. Information deleted from Hubkeeper stays in older backups until they are deleted,
+and is never brought back from them once a hub has deleted its account. Backups don’t include passwords
+or Google connection keys.</p>
+<p>When something goes wrong in Hubkeeper, it records a short error report for the global admins: what
+went wrong, the page, the app version, the browser and the hub. Email addresses are removed from these
+reports, and they don’t include anything anyone typed.</p>
+<p>Members who want their information changed or removed can ask their hub, or contact us.</p>
+
+<p>Using Hubkeeper is also covered by our <a href="/terms.html">Terms of use</a>.</p>
 
 <h2>Contact</h2>
 <p>Questions about this policy or your information: <a href="mailto:seattleshapers@gmail.com">seattleshapers@gmail.com</a>.</p>

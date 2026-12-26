@@ -217,6 +217,14 @@ async function backup() {
    Sent through Brevo's email API (BREVO_API_KEY, a Brevo API key), from no-reply@hubkeeper.org
    (ALERT_FROM to change it), to every global admin (ALERT_EMAIL to send somewhere else instead).
    Each problem is emailed once; repeats only add to its count on the Global admin page. */
+async function sendEmail(to: string[], subject: string, text: string) {
+  const r = await fetch(env('BREVO_API_URL') || 'https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': env('BREVO_API_KEY'), 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ sender: { name: 'Hubkeeper', email: env('ALERT_FROM') || 'no-reply@hubkeeper.org' }, to: to.map(email => ({ email })), subject, textContent: text })
+  });
+  if (!r.ok) throw new Problem(`Brevo didn’t send the email (${r.status} ${(await r.text()).slice(0, 200)})`, 502);
+}
 const SOURCE_NAME: Record<string, string> = { app: 'In the app', google: 'Google Calendar and Gmail', files: 'File storage and backups' };
 async function alerts() {
   const fresh = must(await db.from('error_reports').select('id, source, message, page, version, browser, count, first_seen, hubs(name)')
@@ -234,13 +242,7 @@ async function alerts() {
   const text = `Hubkeeper ran into ${n === 1 ? 'a new problem' : `${n} new problems`}:\n\n${list}${n > 20 ? `\n\n…and ${n - 20} more.` : ''}\n\n` +
     `See them all, copy the details or mark them fixed on the Global admin page: https://hubkeeper.org/#admin\n\n` +
     `You get one email per new problem. Repeats are counted on the Global admin page, not emailed again.`;
-  const r = await fetch(env('BREVO_API_URL') || 'https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': env('BREVO_API_KEY'), 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ sender: { name: 'Hubkeeper', email: env('ALERT_FROM') || 'no-reply@hubkeeper.org' }, to: to.map(email => ({ email })),
-      subject: `Hubkeeper: ${n === 1 ? 'a new problem' : `${n} new problems`}`, textContent: text })
-  });
-  if (!r.ok) throw new Problem(`Brevo didn’t send the alert (${r.status} ${(await r.text()).slice(0, 200)})`, 502);
+  await sendEmail(to, `Hubkeeper: ${n === 1 ? 'a new problem' : `${n} new problems`}`, text);
   must(await db.from('error_reports').update({ emailed: true }).in('id', fresh.map(p => p.id)));
   return { sent: n, to: to.length };
 }
@@ -254,6 +256,93 @@ async function brevoCheck() {
   if (r.ok) return 'ok';
   if (r.status === 401 || r.status === 403) await reportError(new Error(`Brevo rejected the BREVO_API_KEY (${r.status}), so error alerts can’t be emailed. Make a new key in Brevo (Transactional email: All) and replace the secret in Supabase.`), 'nightly');
   return `Brevo answered ${r.status}`;
+}
+
+/* ---------- Deleting accounts ----------
+   A hub is deleted 7 days after it asks, so a mistake (or someone misusing the shared login) can be undone:
+   the hub sees a banner with "Keep the hub", and gets an email. Project leads' accounts hold none of the
+   hub's information, so they're deleted straight away. */
+const DELETE_DAYS = 7;
+async function signedInUser(req: Request) {
+  const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const { data, error } = jwt ? await db.auth.getUser(jwt) : { data: null, error: true };
+  if (error || !data?.user) throw new Problem('Please sign in again.', 401);
+  return data.user;
+}
+async function onlyAdmin(userId: string) {
+  const admins = must(await db.from('admins').select('user_id')) as { user_id: string }[];
+  return admins.length === 1 && admins[0].user_id === userId;
+}
+const longDate = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+async function scheduleDeletion(req: Request, typedName: string) {
+  const user = await signedInUser(req);
+  const hub = must(await db.from('hubs').select('id, name').eq('user_id', user.id).eq('status', 'approved').maybeSingle()) as { id: string; name: string } | null;
+  if (!hub) throw new Problem('Only the hub’s own account can delete the hub.', 403);
+  if (String(typedName || '').trim().toLowerCase() !== hub.name.trim().toLowerCase()) throw new Problem(`Type the hub’s name exactly (${hub.name}) to confirm.`);
+  if (await onlyAdmin(user.id)) throw new Problem('This account is Hubkeeper’s only global admin, so it can’t be deleted. Make someone else a global admin first.', 409);
+  const when = new Date(Date.now() + DELETE_DAYS * 86400000);
+  must(await db.from('hubs').update({ delete_after: when.toISOString() }).eq('id', hub.id));
+  let emailed = false;
+  if (env('BREVO_API_KEY') && user.email) {
+    await sendEmail([user.email], `${hub.name} will be deleted on Hubkeeper on ${longDate(when)}`,
+      `Someone signed in to ${hub.name}’s Hubkeeper account asked to delete the hub.\n\n` +
+      `On ${longDate(when)}, the hub and everything in it will be deleted for good: members, attendance, projects, tasks, events, documents and stored files, messages, and the Google connection. This can’t be undone after that date.\n\n` +
+      `Changed your mind, or didn’t ask for this? Sign in at https://hubkeeper.org/#account and choose “Keep the hub”. If you didn’t ask for it, change the hub’s password too.\n\n` +
+      `Before then, you can download the hub’s information as a spreadsheet from the Account page.`).then(() => emailed = true, e => reportError(e, 'scheduleDeletion'));
+  }
+  return { delete_after: when.toISOString(), emailed };
+}
+async function cancelDeletion(req: Request) {
+  const user = await signedInUser(req);
+  must(await db.from('hubs').update({ delete_after: null }).eq('user_id', user.id));
+  return { ok: true };
+}
+// A project lead, or an account without an approved hub (a request waiting or declined goes with it)
+async function deleteAccount(req: Request) {
+  const user = await signedInUser(req);
+  const hub = must(await db.from('hubs').select('id').eq('user_id', user.id).eq('status', 'approved').maybeSingle());
+  if (hub) throw new Problem('This is a hub’s account. Use “Delete this hub” on the Account page instead.', 409);
+  if (must(await db.from('admins').select('user_id').eq('user_id', user.id).maybeSingle())) throw new Problem('Global admins’ accounts can’t be deleted here. Ask another global admin to remove you first.', 409);
+  must(await db.auth.admin.deleteUser(user.id));
+  return { ok: true };
+}
+
+// Every stored object under the hub's folder in storage
+async function hubObjects(hubId: string) {
+  const keys: string[] = []; let token = '';
+  do {
+    const u = new URL(`${ENDPOINT}/${BUCKET}`);
+    u.searchParams.set('list-type', '2'); u.searchParams.set('prefix', `${hubId}/`);
+    if (token) u.searchParams.set('continuation-token', token);
+    const r = await r2.fetch(u.toString());
+    if (!r.ok) throw new Error(`Storage didn’t list the hub’s files (${r.status})`);
+    const xml = await r.text();
+    for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) keys.push(m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"));
+    token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? (xml.match(/<NextContinuationToken>([^<]+)</) || [])[1] || '' : '';
+  } while (token);
+  return keys;
+}
+// Hubs whose 7 days are up: stored files first (so nothing is left behind if a later step fails and
+// it's tried again the next night), then the Google connection, then the sign-in, which takes the hub
+// and every record of it with it. Backups age out over the following months and are never restored for it.
+async function deleteDueHubs() {
+  const due = must(await db.from('hubs').select('id, name, user_id').lt('delete_after', new Date().toISOString())) as { id: string; name: string; user_id: string }[];
+  const done: string[] = [];
+  for (const h of due) {
+    try {
+      for (const key of await hubObjects(h.id)) {
+        const r = await removeObject(key);
+        if (!r.ok && r.status !== 404) throw new Error(`Storage didn’t delete a file (${r.status})`);
+      }
+      must(await db.from('storage_purge').delete().like('storage_key', `${h.id}/%`));
+      const link = must(await db.from('google_links').select('refresh_token').eq('hub_id', h.id).maybeSingle()) as { refresh_token?: string } | null;
+      if (link?.refresh_token) await fetch(`${env('GOOGLE_OAUTH_URL') || 'https://oauth2.googleapis.com'}/revoke?token=${encodeURIComponent(link.refresh_token)}`, { method: 'POST' }).catch(() => {});
+      must(await db.auth.admin.deleteUser(h.user_id));
+      done.push(h.id);
+    } catch (e) { await reportError(e, 'deleteHub'); }
+  }
+  return done.length;
 }
 
 /* ---------- Global admins: back up now, and bring back a hub's missing records ---------- */
@@ -306,9 +395,13 @@ Deno.serve(async req => {
     if (body.action === 'nightly') {
       const cron = req.headers.get('x-hubkeeper-cron');
       if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
+      const deletedHubs = await deleteDueHubs();
       const purged = await purgeStorage(), brevo = await brevoCheck().catch(e => String(e?.message || e));
-      return reply({ purged, brevo, backup: await backup() });
+      return reply({ deletedHubs, purged, brevo, backup: await backup() });
     }
+    if (body.action === 'scheduleDeletion') return reply(await scheduleDeletion(req, body.name));
+    if (body.action === 'cancelDeletion') return reply(await cancelDeletion(req));
+    if (body.action === 'deleteAccount') return reply(await deleteAccount(req));
     if (body.action === 'alerts') {
       const cron = req.headers.get('x-hubkeeper-cron');
       if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
