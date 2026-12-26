@@ -279,7 +279,10 @@ Setting it up:
 2. Paste the new `supabase/functions/files/index.ts` into the `files` function and deploy it, and the
    new `supabase/functions/google/index.ts` into the `google` function and deploy it.
 3. In Brevo: **SMTP & API > API Keys > Generate a new API key** (this is an API key, not the SMTP key
-   used for sign-in emails). Add it in Supabase > Edge Functions > Secrets as `BREVO_API_KEY`.
+   used for sign-in emails). Choose **Restricted** access with **Transactional email: All** and
+   everything else **None**. Add it in Supabase > Edge Functions > Secrets as `BREVO_API_KEY`.
+   Brevo keys expire after 90 days unused, so the nightly run looks at Brevo's email numbers to keep
+   it in use; if Brevo ever rejects the key, that shows under Problems. Renew it before its expiry date.
    Optional: `ALERT_EMAIL` (comma-separated) to send alerts somewhere other than the global admins'
    sign-in addresses, and `ALERT_FROM` for another sender on an authenticated domain.
 4. To try it, run `select public.report_error('app', 'Test alert, please ignore');` in the SQL

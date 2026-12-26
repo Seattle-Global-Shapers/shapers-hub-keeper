@@ -245,6 +245,17 @@ async function alerts() {
   return { sent: n, to: to.length };
 }
 
+// Brevo keys expire after 90 days without use, and alerts only go out when something breaks. So each
+// night, look at yesterday's email numbers (harmless), which keeps the key in use and checks it still works.
+async function brevoCheck() {
+  if (!env('BREVO_API_KEY')) return 'no key';
+  const base = (env('BREVO_API_URL') || 'https://api.brevo.com/v3/smtp/email').replace(/\/smtp\/email$/, '');
+  const r = await fetch(`${base}/smtp/statistics/aggregatedReport?days=1`, { headers: { 'api-key': env('BREVO_API_KEY'), accept: 'application/json' } });
+  if (r.ok) return 'ok';
+  if (r.status === 401 || r.status === 403) await reportError(new Error(`Brevo rejected the BREVO_API_KEY (${r.status}), so error alerts can’t be emailed. Make a new key in Brevo (Transactional email: All) and replace the secret in Supabase.`), 'nightly');
+  return `Brevo answered ${r.status}`;
+}
+
 /* ---------- Global admins: back up now, and bring back a hub's missing records ---------- */
 async function callerAdmin(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -295,8 +306,8 @@ Deno.serve(async req => {
     if (body.action === 'nightly') {
       const cron = req.headers.get('x-hubkeeper-cron');
       if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
-      const purged = await purgeStorage();
-      return reply({ purged, backup: await backup() });
+      const purged = await purgeStorage(), brevo = await brevoCheck().catch(e => String(e?.message || e));
+      return reply({ purged, brevo, backup: await backup() });
     }
     if (body.action === 'alerts') {
       const cron = req.headers.get('x-hubkeeper-cron');
