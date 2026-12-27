@@ -1268,19 +1268,19 @@ const completedOn = p => [...p.history].reverse().find(h => h.to === 'Completed'
 function impactPanel(p, can) {
   if (!S.impactReady) return '';
   if (!p.wins) p.wins = []; // a project just added here
-  // A long list shows the latest 5, with "Show all" and, past 5 wins, a period to look at
+  // A long list shows the latest 3, with "Show all" and, past 3 wins, a period to look at
   if (S.ui.flash && p.wins.some(w => w.id === S.ui.flash)) { S.ui.wper[p.id] = 'all'; S.ui.wjust = S.ui.flash; } // a win opened from search, or just saved: keep it in view
   const per = S.ui.wper[p.id] || 'all', r = per === 'all' ? null : reportRange(per);
   const list = r ? p.wins.filter(w => inRange(w.date, r)) : p.wins, more = S.ui.wall[p.id];
-  const shown = list.filter((w, i) => i < 5 || more || w.id === S.ui.flash || w.id === S.ui.wjust);
+  const shown = list.filter((w, i) => i < 3 || more || w.id === S.ui.flash || w.id === S.ui.wjust);
   const totals = sumFigures(list);
   return `<section class="panel" id="impact"><div class="bar" style="margin:0 0 10px"><h2 style="margin:0">Impact <small class="mute">${r ? `${list.length} of ${p.wins.length}` : p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
-    <span class="grow"></span>${p.wins.length > 5 ? `<select aria-label="Wins from" data-change="winPer" data-p="${p.id}" style="width:auto">${opts(RPERIODS.map(([k, l]) => [k, l]), per)}</select>` : ''}</div>
+    <span class="grow"></span>${p.wins.length > 3 ? `<select aria-label="Wins from" data-change="winPer" data-p="${p.id}" style="width:auto">${opts(RPERIODS.map(([k, l]) => [k, l]), per)}</select>` : ''}</div>
     ${totals.length ? `<div class="impacttotals">${totals.map(f => `<div><b>${f.k === 'money' ? esc(money(f.n, f.cur)) : esc(num(f.n))}</b><span>${esc(f.k === 'money' ? `raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].short(f.n))}</span></div>`).join('')}</div>` : ''}
     ${shown.map(w => `<div class="win${S.ui.flash === w.id ? ' flash' : ''}" id="win-${w.id}"><span class="winmark">${svg('star')}</span>
       <${can ? `button class="t taskbtn" data-act="winForm" data-p="${p.id}" data-w="${w.id}"` : 'div class="t taskbtn"'}><b>${esc(w.title)}</b>${w.details ? `<span class="tdet">${esc(w.details)}</span>` : ''}${figChips(w.figures)}<small class="mute">${fmt(w.date)}</small></${can ? 'button' : 'div'}>
       ${can ? `<button class="icon" data-act="delWin" data-p="${p.id}" data-w="${w.id}" aria-label="Delete win ${esc(w.title)}">${svg('trash')}</button>` : ''}</div>`).join('')
-      + (list.length > shown.length || (more && list.length > 5) ? `<button class="linkbtn winsmore" data-act="winsMore" data-p="${p.id}">${more ? 'Show only the latest 5' : `Show all ${list.length} wins`}</button>` : '')
+      + (list.length > shown.length || (more && list.length > 3) ? `<button class="linkbtn winsmore" data-act="winsMore" data-p="${p.id}">${more ? 'Show only the latest 3' : `Show all ${list.length} wins`}</button>` : '')
       || (r ? `<p class="mute">No wins in this period.</p>` : '')
       || `<p class="mute">${can ? 'No wins yet. Add what this project achieved: people reached, money raised, partners worked with, or anything else worth celebrating.' : 'No wins added yet.'}</p>`}
     ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="winForm" data-p="${p.id}">${svg('plus')}Add a win</button><span class="note">${S.lead && p.status === 'Completed' ? `You can add wins until ${fmt(addDays(completedOn(p) || today(), 30))}, 30 days after the project was completed.` : 'Wins and their figures add up on the Reports page.'}</span></div>` : ''}</section>`;
