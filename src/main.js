@@ -869,6 +869,7 @@ function sumFigures(wins) {
   return [...t.values()].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || b.n - a.n);
 }
 const figChips = list => list.length ? `<div class="chips figs">${list.map(f => `<span class="fig">${esc(figText(f))}</span>`).join('')}</div>` : '';
+const completedOn = p => [...p.history].reverse().find(h => h.to === 'Completed')?.date;
 function impactPanel(p, can) {
   if (!S.impactReady) return '';
   if (!p.wins) p.wins = []; // a project just added here
@@ -879,7 +880,7 @@ function impactPanel(p, can) {
       <${can ? `button class="t taskbtn" data-act="winForm" data-p="${p.id}" data-w="${w.id}"` : 'div class="t taskbtn"'}><b>${esc(w.title)}</b>${w.details ? `<span class="tdet">${esc(w.details)}</span>` : ''}${figChips(w.figures)}<small class="mute">${fmt(w.date)}</small></${can ? 'button' : 'div'}>
       ${can ? `<button class="icon" data-act="delWin" data-p="${p.id}" data-w="${w.id}" aria-label="Delete win ${esc(w.title)}">${svg('trash')}</button>` : ''}</div>`).join('')
       || `<p class="mute">${can ? 'No wins yet. Add what this project achieved: people reached, money raised, partners worked with, or anything else worth celebrating.' : 'No wins added yet.'}</p>`}
-    ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="winForm" data-p="${p.id}">${svg('plus')}Add a win</button><span class="note">Wins and their figures add up on the Reports page.</span></div>` : ''}</section>`;
+    ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="winForm" data-p="${p.id}">${svg('plus')}Add a win</button><span class="note">${S.lead && p.status === 'Completed' ? `You can add wins until ${fmt(addDays(completedOn(p) || today(), 30))}, 30 days after the project was completed.` : 'Wins and their figures add up on the Reports page.'}</span></div>` : ''}</section>`;
 }
 const figRow = (f = { k: 'people', n: '' }) => `<div class="figrow">
   <select name="fk" aria-label="What was measured" data-change="figKind">${opts(Object.entries(MEASURES).map(([k, m]) => [k, m.label]), f.k)}</select>
@@ -1045,7 +1046,7 @@ const leadWelcome = () => !S.lead || !S.leadWelcome ? '' : `<section class="pane
     <li><span class="tick">${svg('calendar')}</span><span class="grow"><b>Schedule project meetings</b><small class="mute">They go on the hub’s calendar, and your team is invited.</small></span></li>
     <li><span class="tick">${svg('documents')}</span><span class="grow"><b>Keep your project’s files</b><small class="mute">In its folder on the Documents page, plus any folders the hub shares with project leads.</small></span></li>
   </ul>
-  <p class="note">You see the hub’s projects and calendar while you lead an active project. Members’ details, attendance and messages stay with the hub’s leadership team.</p>
+  <p class="note">You see the hub’s projects and calendar while you lead an active project, and for 30 days after it’s completed, so you can add its wins. Members’ details, attendance and messages stay with the hub’s leadership team.</p>
   <div class="bar" style="margin:12px 0 0"><button class="btn" data-act="leadWelcomeOk">Got it</button></div></section>`;
 
 VIEWS.projects = () => `${leadWelcome()}<div class="bar"><p class="mute">${S.lead ? `${S.projects.length} projects. You can update the ${S.lead.projects.length === 1 ? 'one' : 'ones'} you lead.` : `${S.projects.length} projects. Open one to update its status and tasks.`}</p><span class="grow"></span>${S.lead ? '' : `<button class="btn ghost" data-act="importStart" data-kind="projects">${svg('upload')}Import</button><button class="btn" data-act="projectForm">${svg('plus')}New project</button>`}</div>
@@ -1069,7 +1070,7 @@ VIEWS.project = id => {
         <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
         ${can ? `<button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button>` : ''}</div>`).join('') || '<p class="mute">No tasks yet.</p>'}
       ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div>` : ''}</section>
-    ${impactPanel(p, can)}
+    ${impactPanel(p, !S.lead || S.lead.winProjects.includes(p.id))}
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
       <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => S.lead ? `<span class="chipm">${av(m)}${esc(name(m))}</span>` : `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
     <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
@@ -1318,7 +1319,7 @@ ${S.hub.name} has made you the lead of “${p.name}” on Hubkeeper, where the h
 
 To get started, open ${location.origin}/#lead-${encodeURIComponent(m.email.trim())} and create your account with this email address (${m.email}), or choose Continue with Google if it’s a Google account.
 
-You’ll be able to update ${p.name}’s tasks and team, schedule its meetings, and add files to its folder. Your access lasts while you lead an active project.
+You’ll be able to update ${p.name}’s tasks and team, schedule its meetings, and add files to its folder. Your access lasts while you lead an active project, plus 30 days after it’s completed to add its impact.
 
 ${S.hub.name}`;
 }
@@ -2564,7 +2565,7 @@ async function boot() {
       const lead = me.hub ? null : await db.leadInfo().catch(() => null);
       if (lead?.hub_id) {
         Object.assign(S, await db.loadHub(await db.leadHub(lead.hub_id), { lead: true }));
-        S.lead = { memberId: lead.member_id, projects: lead.projects.map(String) };
+        S.lead = { memberId: lead.member_id, projects: lead.projects.map(String), winProjects: (lead.win_projects || lead.projects).map(String) };
         S.events.forEach(e => { if (!e.att && e.date < today()) e.att = Object.fromEntries(e.guests.map(g => [g, 'absent'])); });
         S.phase = 'in';
       } else if (lead?.inactive) S.phase = 'leadoff';

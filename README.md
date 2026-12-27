@@ -321,7 +321,7 @@ Setting it up:
 - **Only hub accounts** (the hub's shared email) can delete. A hub email whose request is waiting or
   was declined has "Delete my account" on its screen (deleted straight away). Project leads can't
   delete their accounts themselves: they ask their hub or email seattleshapers@gmail.com, and their
-  access ends anyway when they stop leading an active project.
+  access ends anyway when they stop leading an active project (30 days after it's completed).
 - Backups age out on their usual schedule (14 daily, 12 monthly) and are never used to bring a
   deleted hub back.
 
@@ -354,8 +354,10 @@ A lead sees Projects, Calendar and Documents only:
   deleted while the project exists). The lead can add, rename, move and delete files there. Leadership
   can mark other folders "Open to project leads" so leads can open (not change) them.
 
-Access ends as soon as they no longer lead an active project (Completed, or someone else made lead,
-or their email changed on the member record) and comes back if they lead one again.
+Access ends when they no longer lead an active project (someone else made lead, or their email changed on the
+member record) and comes back if they lead one again. When their project is Completed they keep a sign-in for
+30 more days, only to add its wins (Impact); tasks, meetings, team and files close straight away
+(`supabase/migrations/20270104000000_lead_win_grace.sql`).
 The rules live in `supabase/migrations/20261228000000_project_leads.sql` and in both edge functions.
 
 ## Leadership handover
