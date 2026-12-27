@@ -10,7 +10,7 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 ## Usability
 - [x] **4. Search across the app.** One box that finds members, projects, events and files.
 - [ ] **5. Languages.** Offer a few languages besides English (for example Spanish, French, Portuguese, Arabic).
-- [ ] **6. Hub reports.** Attendance trends, most and least active members, projects completed this year.
+- [x] **6. Hub reports.** Attendance trends, most and least active members, projects completed this year.
 - [x] **7. First-time guidance.** A short checklist for a new hub: add members, connect Google, create the first event.
 
 ## Trust and accounts

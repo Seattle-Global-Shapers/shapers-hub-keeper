@@ -53,7 +53,7 @@ const THEMES = [
   { name: 'Daylight', side: '#eef1f7', accent: '#1240e0' },
   { name: 'Sakura', side: '#fbe9ef', accent: '#c2185b' }
 ];
-const NAV = [['home', 'Home'], ['members', 'Members'], ['attendance', 'Attendance'], ['projects', 'Projects'], ['calendar', 'Calendar'], ['documents', 'Documents'], ['messages', 'Messages'], ['account', 'Account']];
+const NAV = [['home', 'Home'], ['members', 'Members'], ['attendance', 'Attendance'], ['reports', 'Reports'], ['projects', 'Projects'], ['calendar', 'Calendar'], ['documents', 'Documents'], ['messages', 'Messages'], ['account', 'Account']];
 const ICONS = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   members: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 0 1 0 6M21 20c0-2.6-1.6-4.8-4-5.6"/>',
@@ -85,6 +85,7 @@ const ICONS = {
   grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   cake: '<path d="M4 21h16v-8H4zM4 16c2 1.5 4 1.5 6 0s4-1.5 6 0 3 1 4 0M12 13V9M12 6.5a1 1 0 0 1 0-.1"/>',
+  reports: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
 };
 const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k] || ''}</svg>`;
@@ -99,7 +100,7 @@ const fresh = () => ({
   phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
-  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', rperiod: 'year', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
 /* Project leads see only these pages, and change only their own projects, meetings and folders */
@@ -376,7 +377,7 @@ function side() {
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
 }
-const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
+const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', reports: 'Reports', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
 // The conversation on screen is read: done before drawing, so the menu's count is already right
 function markOpenRead() {
   if (S.ui.route !== 'messages' || document.visibilityState !== 'visible') return;
@@ -837,6 +838,110 @@ VIEWS.attendance = () => {
   <p class="note" style="margin-top:12px">How rates work: monthly meetings count for everyone, and project meetings count for that project’s team. Coming to any other event (or a walk-in) counts as attended and raises the rate; missing an optional event has no effect. Excused absences never count.</p>`
   : `<p class="empty">${all.length ? 'No events of this type on or before that date.' : 'No past events of this type yet.'}</p>`}`;
 };
+
+/* ---------- Reports ----------
+   How the hub is doing over a period: events held, attendance trends, most and least active members,
+   members joining and leaving, projects started and completed. Everything is worked out in the browser
+   from the hub's own data, so nothing new is stored. Print it (or save as PDF) or download it as a spreadsheet. */
+const RPERIODS = [['year', 'This year'], ['12m', 'Last 12 months'], ['lastyear', 'Last year'], ['all', 'All time']];
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+function reportRange(k, offset = 0) {
+  const t = today(), y = +t.slice(0, 4);
+  if (k === 'year') return { from: `${y - offset}-01-01`, to: offset ? `${y - offset}-${t.slice(5)}` : t, label: offset ? 'this time last year' : String(y) };
+  if (k === 'lastyear') return { from: `${y - 1 - offset}-01-01`, to: `${y - 1 - offset}-12-31`, label: String(y - 1 - offset) };
+  if (k === '12m') { const to = addDays(t, -365 * offset); return { from: addDays(to, -364), to, label: offset ? 'the 12 months before' : 'the last 12 months' }; }
+  return { from: '0000-01-01', to: t, label: 'all time' };
+}
+const inRange = (d, r) => !!d && d >= r.from && d <= r.to;
+const avg = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null;
+function reportData(r) {
+  const evs = past().filter(e => inRange(e.date, r)), taken = evs.filter(e => e.att);
+  const monthly = taken.filter(e => e.type === 'Monthly meeting');
+  const people = S.members.filter(m => m.status !== 'Alumni' || inRange(m.alumniSince, r))
+    .map(m => ({ m, ...attStats(m.id, taken) })).filter(x => x.n);
+  const rank = [...people].sort((a, b) => b.pct - a.pct || b.p - a.p || a.m.name.localeCompare(b.m.name));
+  const done = S.projects.map(p => ({ p, date: [...p.history].reverse().find(h => h.to === 'Completed')?.date })).filter(x => x.p.status === 'Completed' && inRange(x.date, r));
+  return {
+    evs, taken, monthly, rank,
+    rate: avg(monthly.map(eventRate)), allRate: avg(taken.map(eventRate)),
+    joined: S.members.filter(m => inRange(m.joined, r)), left: S.members.filter(m => inRange(m.alumniSince, r)),
+    done: done.sort((a, b) => b.date.localeCompare(a.date)),
+    started: S.projects.filter(p => inRange(p.history[0]?.date, r)),
+    noRecord: S.members.filter(m => m.status !== 'Alumni' && !people.some(x => x.m.id === m.id)).length
+  };
+}
+// A change against the same stretch of the year before, e.g. "▲ 6 points on 2025"
+function delta(now, before, unit, label) {
+  if (now === null || before === null || S.ui.rperiod === 'all') return '';
+  const d = now - before;
+  return `<small class="delta ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d ? `${d > 0 ? '▲' : '▼'} ${Math.abs(d)} ${unit}${Math.abs(d) === 1 ? '' : 's'} ${unit === 'point' ? (d > 0 ? 'higher' : 'lower') : d > 0 ? 'more' : 'fewer'} than` : 'Same as'} ${esc(label)}</small>`;
+}
+// Thin bars with a light grid; point at (or tab to) a bar to see its value
+function bars(list, max, title, unit = '') {
+  if (!list.length) return '<p class="mute">Nothing to show for this period.</p>';
+  const mid = max / 2, lab = v => (Number.isInteger(v) ? v : '') + (Number.isInteger(v) ? unit : '');
+  return `<div class="chart" role="img" aria-label="${esc(title)}"><div class="yaxis" aria-hidden="true"><span>${lab(max)}</span><span>${lab(mid)}</span><span>${lab(0)}</span></div><div class="bars" style="--n:${list.length}">${list.map(b =>
+    `<div class="bcol" tabindex="0" data-tip="${esc(b.tip)}"><i style="height:${max ? Math.max(b.v ? 2 : 0, b.v / max * 100) : 0}%"></i></div>`).join('')}</div>
+    <div></div><div class="blabels" style="--n:${list.length}">${list.map((b, i) => `<span>${list.length > 14 && i % 2 ? '' : esc(b.label)}</span>`).join('')}</div></div>
+    <details class="astable"><summary>Show as a table</summary><table><tbody>${list.map(b => `<tr><td>${esc(b.tip.split(': ')[0])}</td><td>${esc(b.tip.split(': ').slice(1).join(': '))}</td></tr>`).join('')}</tbody></table></details>`;
+}
+function months(r, evs) {
+  const first = r.from === '0000-01-01' ? (evs[0]?.date || today()) : r.from, out = [];
+  for (let d = parse(first.slice(0, 7) + '-01'); iso(d) <= r.to; d.setMonth(d.getMonth() + 1)) out.push(iso(d).slice(0, 7));
+  return out.slice(-24);
+}
+const memberRow = x => `<li class="li"><a href="#member-${x.m.id}" class="who">${av(x.m.id)}<span class="t"><b>${esc(x.m.name)}</b><small>${x.p} of ${x.n} event${x.n === 1 ? '' : 's'}${x.m.status === 'Alumni' ? ' · now alumni' : ''}</small></span></a>${meter(x.pct)}</li>`;
+VIEWS.reports = () => {
+  const k = S.ui.rperiod, r = reportRange(k), D = reportData(r);
+  const prevR = reportRange(k, 1), P = k === 'all' ? null : reportData(prevR);
+  const top = D.rank.slice(0, 5), low = D.rank.slice(Math.max(5, D.rank.length - 5)).reverse();
+  const mm = D.monthly.slice(-24), ms = months(r, D.evs);
+  const perMonth = ms.map(m => ({ m, n: D.evs.filter(e => e.date.startsWith(m)).length }));
+  const byType = Object.keys(ETYPES).map(t => [t, D.evs.filter(e => (ETYPES[e.type] ? e.type : 'Other') === t).length]).filter(x => x[1]);
+  const period = k === 'all' ? 'All time' : `${fmt(r.from)} to ${fmt(r.to)}`;
+  return `<div class="bar noprint"><select aria-label="Period" data-input="rperiod">${opts(RPERIODS, k)}</select><span class="grow"></span>
+    <button class="btn ghost" data-act="printReport">${svg('documents')}Print or save as PDF</button>
+    <button class="btn ghost" data-act="exportReport">${svg('download')}Download</button></div>
+  <div class="printhead"><b>${esc(S.hub.name)}</b> · Hub report · ${esc(RPERIODS.find(x => x[0] === k)[1])} (${esc(period)}) · Made with Hubkeeper on ${fmt(today())}</div>
+  <p class="note noprint" style="margin:-6px 0 14px">${esc(period)}.${P ? ` Compared with ${esc(prevR.label)}.` : ''} Worked out from your events, attendance, members and projects.</p>
+  <div class="tiles">
+    <div class="tile"><span>Events held</span><b>${D.evs.length}</b>${P ? delta(D.evs.length, P.evs.length, 'event', prevR.label) : ''}</div>
+    <div class="tile"><span>Monthly meeting attendance</span><b>${D.rate === null ? '—' : D.rate + '%'}</b>${P ? delta(D.rate, P.rate, 'point', prevR.label) : ''}<small class="mute">${D.monthly.length ? `average of ${D.monthly.length} meeting${D.monthly.length === 1 ? '' : 's'}` : 'no attendance taken yet'}</small></div>
+    <div class="tile"><span>Members</span><b>${S.members.filter(m => m.status === 'Active').length}<small> active now</small></b><small class="mute">${D.joined.length} joined · ${D.left.length} became alumni</small></div>
+    <div class="tile"><span>Projects completed</span><b>${D.done.length}</b>${P ? delta(D.done.length, P.done.length, 'project', prevR.label) : ''}<small class="mute">${D.started.length} started · ${S.projects.filter(p => p.status === 'In progress').length} in progress now</small></div>
+  </div>
+  <div class="rgrid">
+    <section class="panel"><h2>Monthly meeting attendance</h2><p class="note">Share of invited members who came to each monthly meeting (excused absences left out).</p>
+      ${bars(mm.map(e => ({ v: eventRate(e), label: fmt(e.date, { month: 'short' }), tip: `${fmt(e.date)}: ${eventRate(e)}% (${Object.values(e.att).filter(v => v === 'present').length} came)` })), 100, 'Attendance at each monthly meeting', '%')}</section>
+    <section class="panel"><h2>Events per month</h2><p class="note">${byType.map(([t, n]) => `${esc(t)} ${n}`).join(' · ') || 'No events in this period.'}</p>
+      ${D.evs.length ? bars(perMonth.map(x => ({ v: x.n, label: parse(x.m + '-01').toLocaleDateString(undefined, { month: 'short' }), tip: `${parse(x.m + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}: ${x.n} event${x.n === 1 ? '' : 's'}` })), Math.max(2, ...perMonth.map(x => x.n + x.n % 2)), 'Events held each month') : ''}</section>
+    <section class="panel"><h2>Most active</h2><p class="note">Best attendance rate in this period, counted the same way as the Attendance page.</p>
+      ${top.length ? `<ul class="plain">${top.map(memberRow).join('')}</ul>` : '<p class="mute">No attendance taken in this period.</p>'}</section>
+    <section class="panel"><h2>Least active</h2><p class="note">Lowest attendance rate: a good list for a friendly check-in.</p>
+      ${low.length ? `<ul class="plain">${low.map(memberRow).join('')}</ul>` : `<p class="mute">${top.length ? 'Not enough members to compare yet.' : 'No attendance taken in this period.'}</p>`}
+      ${D.noRecord ? `<p class="note">${D.noRecord} current member${D.noRecord === 1 ? ' has' : 's have'} no attendance counted in this period.</p>` : ''}</section>
+    <section class="panel wide"><h2>Projects completed</h2>
+      ${D.done.length ? `<ul class="plain">${D.done.map(({ p, date }) => `<li class="li"><a href="#project-${p.id}" class="t" style="color:inherit;text-decoration:none"><b>${esc(p.name)}</b><small>Completed ${fmt(date)}${p.lead ? ` · led by ${esc(name(p.lead))}` : ''} · ${p.team.length} on the team${p.tasks.length ? ` · ${p.tasks.filter(t => t.done).length} of ${p.tasks.length} tasks done` : ''}</small></a></li>`).join('')}</ul>` : '<p class="mute">No projects completed in this period.</p>'}</section>
+  </div>`;
+};
+async function exportReport() {
+  try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
+  const k = S.ui.rperiod, r = reportRange(k), D = reportData(r), X = window.XLSX, wb = X.utils.book_new();
+  const add = (n, rows) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{ [n]: 'Nothing in this period' }]); ws['!cols'] = Object.keys(rows[0] || { [n]: '' }).map(c => ({ wch: Math.min(48, Math.max(c.length, ...rows.map(x => String(x[c] ?? '').length)) + 2) })); X.utils.book_append_sheet(wb, ws, n); };
+  add('Summary', [
+    { Measure: 'Period', Value: k === 'all' ? 'All time' : `${r.from} to ${r.to}` },
+    { Measure: 'Events held', Value: D.evs.length },
+    { Measure: 'Monthly meeting attendance (average)', Value: D.rate === null ? '' : D.rate + '%' },
+    { Measure: 'Attendance at all events (average)', Value: D.allRate === null ? '' : D.allRate + '%' },
+    { Measure: 'Active members now', Value: S.members.filter(m => m.status === 'Active').length },
+    { Measure: 'Members joined', Value: D.joined.length }, { Measure: 'Members who became alumni', Value: D.left.length },
+    { Measure: 'Projects started', Value: D.started.length }, { Measure: 'Projects completed', Value: D.done.length }]);
+  add('Member attendance', D.rank.map(x => ({ Member: x.m.name, Status: x.m.status, Attended: x.p, Counted: x.n, Rate: x.pct + '%' })));
+  add('Events', D.evs.map(e => ({ Date: e.date, Event: e.title, Type: e.type, 'Attendance taken': e.att ? 'Yes' : 'No', Attendance: e.att ? eventRate(e) + '%' : '' })));
+  add('Projects completed', D.done.map(({ p, date }) => ({ Project: p.name, Completed: date, Lead: p.lead ? name(p.lead) : '', Team: p.team.length, 'Tasks done': `${p.tasks.filter(t => t.done).length} of ${p.tasks.length}` })));
+  X.writeFile(wb, `${S.hub.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Hub'} - Hub report - ${k === 'all' ? 'all time' : r.from + ' to ' + r.to}.xlsx`);
+  toast('Report downloaded');
+}
 
 // The first time a project lead signs in: what they can see and do
 const leadWelcome = () => !S.lead || !S.leadWelcome ? '' : `<section class="panel guide" id="leadwelcome"><div class="guidehead"><div class="grow">
@@ -2179,6 +2284,8 @@ const A = {
       } });
   },
   coverRemove: () => { S.hub.cover = ''; render(); saveHub({ cover: '' }).then(() => toast('Cover photo removed')); },
+  printReport: () => window.print(),
+  exportReport: () => exportReport(),
   mode: () => { localStorage.setItem('hk.mode', isDark() ? 'light' : 'dark'); applyMode(); render(); },
   preset: d => { S.hub.theme = { ...THEMES[+d.i] }; saveHub({ theme: S.hub.theme }); applyTheme(); render(); toast(`${THEMES[+d.i].name} theme applied`); },
   logoRemove: () => { S.hub.logo = ''; saveHub({ logo: '' }); render(); },

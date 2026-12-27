@@ -265,6 +265,14 @@ Setting it up:
 A full restore of everything (for example into a new Supabase project) is done by hand from a
 backup file: download it from the R2 bucket in Cloudflare.
 
+## Hub reports
+
+The Reports page (hub accounts only, not project leads) shows how the hub is doing over this year, the last 12 months, last year or all time:
+events held, average monthly meeting attendance, members joined and becoming alumni, and projects started and completed, each compared with the
+same stretch a year earlier. Charts show attendance at each monthly meeting and events per month; the most and least active members are
+ranked by attendance rate, counted the same way as the Attendance page. Everything is worked out in the browser from the hub's own data, so
+nothing new is stored. **Print or save as PDF** gives a clean page for handovers and annual reviews; **Download** gives a spreadsheet.
+
 ## Error alerts
 
 When something breaks for someone, Hubkeeper records it: crashes in the page, changes that couldn't
