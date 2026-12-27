@@ -643,3 +643,6 @@ table.mmonths{width:100%;font-size:14px}
 .plchecks{list-style:none;padding:0;margin:4px 0;font-size:14px}.plchecks li{margin:4px 0}
 .plchecks .okline{color:var(--ok)}.plchecks .warnline{color:var(--warn)}
 .plprev td small{display:block;font-size:12px}.plprev select{min-height:34px;padding:4px 8px;font-size:14px}
+#mdefwrap[hidden]{display:none!important}
+.moremap{margin:2px 0}.moremap>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent);padding:6px 0}
+.moremap>.maprows{margin-top:8px}

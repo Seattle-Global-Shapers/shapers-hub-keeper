@@ -302,7 +302,8 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
   deleted for good. Finances are in the nightly backups, the hub's full spreadsheet download and search.
 - The download has three sheets: Profit and loss, Transactions (amounts as numbers) and By month.
 - **Import** brings in a spreadsheet the hub already keeps (Excel, Google Sheets or CSV), one entry per row.
-  Columns are matched automatically and can be changed: either one amount column (with an optional
+  Columns are matched automatically and can be changed: the main ones are Date, Money in, Money out (or one Amount
+  column), Category, Vendor or donor, and Description or note, with Reference, Project and Notes under "More columns". Either one amount column (with an optional
   income/expense column, or minus signs and brackets for expenses) or separate money in and money out columns.
   Amounts like `$1,234.56`, `(45.00)` and `1.234,56` are understood, totals rows are left out, and rows already in
   Finances (same date, kind, amount and description) are skipped, so importing the same file twice adds nothing.

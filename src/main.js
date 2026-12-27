@@ -2309,19 +2309,21 @@ const money$ = v => { // "$1,234.56", "(45.00)", "1.234,56 €", "-12", or a num
 IMPORTERS.money = {
   title: 'Import income and expenses', what: 'one income or expense per row: a date and an amount, plus a description, category and anything else you track',
   fields: [F('date', 'Date', true, ['date', 'transaction date', 'posted', 'posting date', 'day'], ['date']),
-    F('desc', 'Description', false, ['description', 'details', 'item', 'memo', 'narrative', 'particulars', 'what', 'purpose'], ['descr', 'detail', 'memo', 'item', 'purpose']),
-    F('amount', 'Amount (one column)', false, ['amount', 'value', 'total', 'sum', 'cost'], ['amount', 'value']),
-    F('in', 'Money in (income column)', false, ['income', 'money in', 'in', 'credit', 'credits', 'deposit', 'deposits', 'paid in', 'received', 'revenue', 'receipts'], ['income', 'moneyin', 'credit', 'deposit', 'paidin', 'received', 'revenue']),
-    F('out', 'Money out (expense column)', false, ['expense', 'expenses', 'money out', 'out', 'debit', 'debits', 'withdrawal', 'withdrawals', 'paid out', 'spent', 'payment', 'payments'], ['expens', 'moneyout', 'debit', 'withdraw', 'paidout', 'spent']),
-    F('type', 'Income or expense', false, ['type', 'income/expense', 'in/out', 'kind', 'direction', 'transaction type'], ['type', 'inout', 'direction']),
+    F('in', 'Money in', false, ['income', 'money in', 'in', 'credit', 'credits', 'deposit', 'deposits', 'paid in', 'received', 'revenue', 'receipts'], ['income', 'moneyin', 'credit', 'deposit', 'paidin', 'received', 'revenue']),
+    F('out', 'Money out', false, ['expense', 'expenses', 'money out', 'out', 'debit', 'debits', 'withdrawal', 'withdrawals', 'paid out', 'spent', 'payment', 'payments'], ['expens', 'moneyout', 'debit', 'withdraw', 'paidout', 'spent']),
+    F('amount', 'Amount (all in one column)', false, ['amount', 'value', 'total', 'sum', 'cost'], ['amount', 'value']),
     F('category', 'Category', false, ['category', 'account', 'class', 'budget line', 'line item', 'fund'], ['categ', 'account', 'class']),
-    F('party', 'Received from / paid to', false, ['payee', 'payer', 'vendor', 'supplier', 'donor', 'from', 'to', 'paid to', 'received from', 'who', 'name', 'company'], ['payee', 'payer', 'vendor', 'supplier', 'donor', 'paidto', 'receivedfrom', 'tofrom', 'fromto']),
-    F('ref', 'Reference', false, ['reference', 'ref', 'invoice', 'invoice number', 'cheque', 'check', 'check number', 'transaction id', 'receipt number'], ['ref', 'invoice', 'cheque', 'checkn']),
-    F('project', 'Project', false, ['project', 'event', 'program', 'programme'], ['project']),
-    F('notes', 'Notes', false, ['notes', 'note', 'comments', 'comment'], ['note', 'comment'])],
-  get extra() { return `<label>Rows with only an amount<select id="map-mdefault" name="mdefault">${opts([['sign', 'Amounts below zero are expenses, the rest income'], ['out', 'They’re all expenses'], ['in', 'They’re all income']], 'sign')}</select></label>
-    <p class="note">Use “Amount” for a single amount column (with “Income or expense” if your file has one), or “Money in” and “Money out” if it keeps them in separate columns.
-    Amounts are recorded in ${esc(moneySet().currency)}. Rows already in Finances (same date, amount and description) are skipped, so importing the same file twice doesn’t double up. Receipts can be attached afterwards.</p>`; },
+    F('party', 'Vendor or donor', false, ['payee', 'payer', 'vendor', 'supplier', 'donor', 'from', 'to', 'paid to', 'received from', 'who', 'name', 'company'], ['payee', 'payer', 'vendor', 'supplier', 'donor', 'paidto', 'receivedfrom', 'tofrom', 'fromto']),
+    F('desc', 'Description or note', false, ['description', 'details', 'item', 'memo', 'narrative', 'particulars', 'what', 'purpose'], ['descr', 'detail', 'memo', 'item', 'purpose']),
+    { ...F('type', 'Income or expense (for the Amount column)', false, ['type', 'income/expense', 'in/out', 'kind', 'direction', 'transaction type'], ['type', 'inout', 'direction']), more: true },
+    { ...F('ref', 'Reference', false, ['reference', 'ref', 'invoice', 'invoice number', 'cheque', 'check', 'check number', 'transaction id', 'receipt number'], ['ref', 'invoice', 'cheque', 'checkn']), more: true },
+    { ...F('project', 'Project', false, ['project', 'event', 'program', 'programme'], ['project']), more: true },
+    { ...F('notes', 'Notes', false, ['notes', 'note', 'comments', 'comment'], ['note', 'comment']), more: true }],
+  get extra() { return `<div id="mdefwrap"><label>In the Amount column<select id="map-mdefault" name="mdefault">${opts([['sign', 'Amounts below zero are money out, the rest money in'], ['out', 'Everything is money out'], ['in', 'Everything is money in']], 'sign')}</select></label></div>
+    <p class="note">Use Money in and Money out if your file keeps them in separate columns, or Amount if it has one column with minus signs for money out.
+    Amounts are recorded in ${esc(moneySet().currency)}. Rows already in Finances are skipped, so importing the same file twice doesn’t double up.</p>`; },
+  // A file with only a Notes column: that's the description
+  adjust: picks => { const d = picks.find(([f]) => f.k === 'desc'), n = picks.find(([f]) => f.k === 'notes'); if (d[1] === '-1' && n[1] !== '-1') { d[1] = n[1]; n[1] = '-1'; } },
   check: col => !col('date') ? 'Choose which column holds the date.' : col('amount') || col('in') || col('out') ? '' : 'Choose the column with the amount, or the money in and money out columns.',
   sample: [['Hub accounts 2026'], [], ['Date', 'Description', 'Category', 'Paid to / from', 'Money in', 'Money out', 'Ref'],
     ['01/15/2026', 'Annual grant', 'Grants', 'Community Foundation', '$2,500.00', '', 'GR-2026'],
@@ -2609,10 +2611,13 @@ function importMap(rows, label, sheet) {
   Object.assign(IMP, { head, data, label });
   const used = new Set();
   const guess = f => { let i = head.findIndex((h, j) => !used.has(j) && exactField(f, h)); if (i < 0) i = head.findIndex((h, j) => !used.has(j) && looseField(f, h)); if (i >= 0) used.add(i); return String(i); };
-  const picks = I.fields.map(f => [f, guess(f)]);
+  const picks = I.fields.map(f => [f, guess(f)]); I.adjust?.(picks);
+  const pick = ([f, g]) => `<label>${f.label}${f.req ? ' *' : ''}<select id="map-${f.k}" name="map-${f.k}"${f.k === 'amount' && I.extra ? ' data-change="mapAmount"' : ''}>${opts([['', '— Don’t import —'], ...head.map((h, i) => [String(i), h || `Column ${i + 1}`])], g)}</select></label>`;
+  const main = picks.filter(([f]) => !f.more), more = picks.filter(([f]) => f.more);
   open('Match your columns', `<p class="note">From <b>${esc(label)}</b>: ${data.length} rows${hi ? ` (headings found on row ${hi + 1})` : ''}. We matched the columns we recognised. Check them, then import.</p>
     ${IMP.sheets?.length > 1 ? `<label>Sheet<select id="map-sheet" data-change="impSheet">${opts(IMP.sheets.map(x => x.n), sheet)}</select></label>` : ''}
-    <div class="maprows">${picks.map(([f, g]) => `<label>${f.label}${f.req ? ' *' : ''}<select id="map-${f.k}" name="map-${f.k}">${opts([['', '— Don’t import —'], ...head.map((h, i) => [String(i), h || `Column ${i + 1}`])], g)}</select></label>`).join('')}</div>
+    <div class="maprows">${main.map(pick).join('')}</div>
+    ${more.length ? `<details class="moremap"${more.some(([, g]) => g !== '-1') ? ' open' : ''}><summary>More columns (optional)</summary><div class="maprows">${more.map(pick).join('')}</div></details>` : ''}
     ${I.extra || ''}
     <label>Dates in your file look like<select id="map-dates" name="dates">${opts([['mdy', 'Month/Day/Year (03/22/2000)'], ['dmy', 'Day/Month/Year (22/03/2000)']], 'mdy')}</select></label>
     <div><b style="font-size:14px">Preview of your file</b><div class="tablewrap" style="margin-top:6px"><table class="mini"><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.slice(0, 3).map(r => `<tr>${head.map((_, i) => `<td>${esc(r[i] instanceof Date ? iso(r[i]) : r[i])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
@@ -2628,6 +2633,7 @@ function importMap(rows, label, sheet) {
         ${res.warn.length ? `<div><b style="color:var(--warn)">Check these (${res.warn.length})</b><ul class="reslist">${res.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
         <div><b>What changed (${res.changes.length})</b><ul class="reslist">${res.changes.map(c => `<li>${esc(c)}</li>`).join('') || '<li class="mute">Nothing needed changing: the file matched what’s already in the app.</li>'}</ul></div>`, { ok: '' }); }, 50);
     } });
+  if ($('#map-amount') && $('#mdefwrap')) CHANGES.mapAmount($('#map-amount'));
 }
 
 /* ---------- Actions ---------- */
@@ -3046,6 +3052,7 @@ const CHANGES = {
   msortSel: t => { const [k, dir] = t.value.split(':'); setSort(k, dir); },
   upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
   plCol: el => plImport(IMP.pl.rows, IMP.pl.label, $('#map-sheet')?.value, +el.value),
+  mapAmount: el => { const w = $('#mdefwrap'); if (w) w.hidden = !el.value; },
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
   notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },
   asHub: el => { S.ui.asHub = el.checked; render(); },
