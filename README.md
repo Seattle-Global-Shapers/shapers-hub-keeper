@@ -301,6 +301,11 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
 - Deleted entries go to Recently deleted with their receipt; the stored receipt is removed when the copy is
   deleted for good. Finances are in the nightly backups, the hub's full spreadsheet download and search.
 - The download has three sheets: Profit and loss, Transactions (amounts as numbers) and By month.
+- **Money raised in project wins** is suggested as income, never added unchecked. The Finances page lists wins with
+  money raised that aren't in Finances yet; the hub login adds each as income (date, amount, project and a likely
+  category filled in) or marks it "Not hub income" (money raised for a partner, say; undo in Finance settings).
+  When the hub login adds a win itself, a ticked "also add it to Finances" box does it in one step. Project leads
+  can add wins but never see or change Finances. Needs `supabase/migrations/20270106000000_win_income.sql`.
 - **Import** brings in a spreadsheet the hub already keeps (Excel, Google Sheets or CSV), one entry per row.
   Columns are matched automatically and can be changed: the main ones are Date, Money in, Money out (or one Amount
   column), Category, Vendor or donor, and Description or note, with Reference, Project and Notes under "More columns". Either one amount column (with an optional

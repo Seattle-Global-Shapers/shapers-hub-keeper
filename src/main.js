@@ -106,7 +106,7 @@ const fresh = () => ({
   phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
-  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', rperiod: 'year', mperiod: 'fy', mfrom: '', mto: '', mkind: 'all', mcat: '', mq: '', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', rperiod: 'year', mperiod: 'fy', mfrom: '', mto: '', mkind: 'all', mcat: '', mq: '', wper: {}, wall: {}, folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
 /* Project leads see only these pages, and change only their own projects, meetings and folders */
@@ -339,6 +339,7 @@ function route() {
   const changed = S.ui.route !== h, prev = S.ui.route;
   if (changed && S.auth && prev && !PUBLIC.includes(prev) && !PUBLIC.includes(h) && !goingBack) { HIST.push(prev); if (HIST.length > 50) HIST.shift(); }
   goingBack = false;
+  if (S.ui.route !== h) S.ui.wjust = '';
   S.ui.route = h;
   document.body.classList.remove('menu');
   render();
@@ -402,7 +403,39 @@ const MONEY_CATS = {
 const KIND = { in: 'Income', out: 'Expense' };
 const MONTHS = [...Array(12)].map((_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'long' }));
 const moneySet = () => ({ currency: S.moneySet?.currency || homeCurrency(), yearStart: S.moneySet?.yearStart || 1,
-  opening: S.moneySet?.opening ?? null, openingDate: S.moneySet?.openingDate || '', categories: S.moneySet?.categories || null });
+  opening: S.moneySet?.opening ?? null, openingDate: S.moneySet?.openingDate || '', categories: S.moneySet?.categories || null,
+  ...(S.moneyWins ? { dismissed: S.moneySet?.dismissed || [] } : {}) });
+/* Money raised in project wins, suggested as income. A win counts once it has an income entry linked to it
+   or the hub marked it "Not hub income". Only the hub's main login sees any of this. */
+const winRaised = w => (w.figures || []).filter(f => f.k === 'money' && +f.n > 0);
+function winsToRecord() {
+  if (!S.moneyWins || !S.money) return [];
+  const linked = new Set(S.money.map(e => e.win).filter(Boolean)), no = new Set(moneySet().dismissed), cur = moneySet().currency;
+  return S.projects.flatMap(p => (p.wins || []).filter(w => winRaised(w).length && !linked.has(w.id) && !no.has(w.id)).map(w => {
+    const figs = winRaised(w), mine = figs.filter(f => (f.cur || cur) === cur);
+    return { w, p, amount: mine.reduce((a, f) => a + +f.n, 0), other: figs.filter(f => (f.cur || cur) !== cur) };
+  })).sort((a, b) => b.w.date.localeCompare(a.w.date));
+}
+// A likely income category from what the win says
+function winCategory(w) {
+  const t = `${w.title} ${w.details || ''}`, cats = moneyCats('in'), has = c => cats.includes(c) && c;
+  return (/grant/i.test(t) && has('Grants')) || (/sponsor/i.test(t) && has('Sponsorships')) || (/ticket/i.test(t) && has('Ticket sales'))
+    || (/fundrais|gala|auction|raffle|bake sale/i.test(t) && has('Fundraising events')) || has('Donations') || cats[0];
+}
+const winEntry = (w, p, amount) => ({ kind: 'in', date: w.date, amount, category: winCategory(w), desc: w.title.slice(0, 300), party: '', ref: '',
+  project: p.id, notes: `Money raised, from the project win “${w.title}” in ${p.name}.`.slice(0, 3000), win: w.id });
+function winsPanel() {
+  const list = winsToRecord();
+  if (!list.length) return '';
+  const all = S.ui.wfinAll, shown = all ? list : list.slice(0, 4);
+  return `<section class="panel noprint" id="winmoney"><h2>Money raised in project wins <small class="mute">${list.length} to check</small></h2>
+    <p class="note">Wins recorded on projects with money raised that isn’t in Finances yet. Add the ones the hub received as income. If the money went somewhere else, like a partner charity, mark it “Not hub income”.</p>
+    <ul class="winmoney">${shown.map(({ w, p, amount, other }) => `<li><span class="winmark">${svg('star')}</span><div class="grow"><b>${esc(w.title)}</b>
+      <small class="mute">${esc(p.name)} · ${fmt(w.date)}</small></div>
+      <span class="num pos">${amount ? cash(amount) : ''}${other.map(f => `<small class="mute">${esc(money(f.n, f.cur))}</small>`).join('')}</span>
+      <span class="acts"><button class="btn sm" data-act="winIncome" data-w="${w.id}">Add as income</button><button class="btn ghost sm" data-act="winNotIncome" data-w="${w.id}">Not hub income</button></span></li>`).join('')}</ul>
+    ${list.length > 4 ? `<button class="linkbtn" data-act="winFinAll">${all ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}</section>`;
+}
 // The hub's categories for income or expenses, plus any still used by an entry
 function moneyCats(kind) {
   const own = moneySet().categories?.[kind];
@@ -481,6 +514,7 @@ function moneyView() {
     <p class="note">Only your hub’s main login sees Finances. Project leads don’t, and neither do Hubkeeper’s administrators.
     ${S.moneySet ? '' : `Amounts are in ${esc(st.currency)}; you can change that in <button class="linkbtn" data-act="moneySettings">settings</button>, along with when your financial year starts.`}</p></section>` : ''}
   <p class="note noprint" style="margin:-6px 0 14px">${esc(periodText(r))}${r.label ? ` (financial year ${esc(r.label)})` : ''}. Amounts in ${esc(st.currency)}.</p>
+  ${winsPanel()}
   <div class="tiles">
     <div class="tile"><span>Income</span><b class="pos">${cash(D.ti)}</b><small class="mute">${D.inc.length} entr${D.inc.length === 1 ? 'y' : 'ies'}</small></div>
     <div class="tile"><span>Expenses</span><b>${cash(D.to)}</b><small class="mute">${D.exp.length} entr${D.exp.length === 1 ? 'y' : 'ies'}</small></div>
@@ -527,7 +561,7 @@ function moneyList(D) {
 }
 
 function moneyForm(d) {
-  const e = S.money.find(x => x.id === d.id) || { kind: d.kind || 'out', date: today(), amount: '', category: '', desc: '', party: '', ref: '', project: '', notes: '', receipt: null };
+  const e = S.money.find(x => x.id === d.id) || { kind: d.kind || 'out', date: today(), amount: '', category: '', desc: '', party: '', ref: '', project: '', notes: '', receipt: null, ...d.prefill };
   const catOpts = kind => opts([...moneyCats(kind).map(c => [c, c]), ['__new', 'New category…']], e.category || moneyCats(kind)[0]);
   open(e.id ? `Edit ${KIND[e.kind].toLowerCase()}` : `Add ${KIND[e.kind].toLowerCase()}`, `<div class="fields">
     <fieldset class="full kindpick"><legend class="sr">Type</legend>${['in', 'out'].map(k => `<label class="kchip${e.kind === k ? ' on' : ''}"><input type="radio" name="kind" value="${k}"${e.kind === k ? ' checked' : ''} data-change="moneyKind">${k === 'in' ? 'Income (money in)' : 'Expense (money out)'}</label>`).join('')}</fieldset>
@@ -543,7 +577,8 @@ function moneyForm(d) {
       <small class="mute">${size(e.receipt.size)}</small><button type="button" class="btn ghost sm" data-act="removeReceipt" data-id="${e.id}">Remove</button></span>
       <label class="sm mute">Replace it<input type="file" name="receipt" accept="image/*,application/pdf"></label>`
       : `<input type="file" name="receipt" id="mf-receipt" accept="image/*,application/pdf" aria-label="Receipt"><small class="mute">A photo or PDF, up to 50 MB.</small>`}</div>
-    <label class="full">Notes<textarea id="mf-notes" name="notes" maxlength="3000">${esc(e.notes)}</textarea></label></div>`,
+    <label class="full">Notes<textarea id="mf-notes" name="notes" maxlength="3000">${esc(e.notes)}</textarea></label>
+    ${e.win && !e.id ? `<p class="note full">From a project win. Check the date is when the money arrived, and the amount is what the hub received.</p>` : ''}</div>`,
   { ok: e.id ? 'Save' : `Add ${KIND[e.kind].toLowerCase()}`,
     left: e.id ? `<button type="button" class="btn ghost danger" data-act="delMoney" data-id="${e.id}">${svg('trash')}Delete</button>` : '',
     cb: fd => {
@@ -552,7 +587,7 @@ function moneyForm(d) {
       let category = fd.get('category');
       if (category === '__new') { category = String(fd.get('newcat') || '').trim(); if (!category) { toast('Name the new category.'); return false; } }
       const row = { id: e.id || uid(), kind, date: fd.get('date'), amount, category, desc: String(fd.get('desc')).trim(), party: String(fd.get('party') || '').trim(),
-        ref: String(fd.get('ref') || '').trim(), project: fd.get('project') || '', notes: String(fd.get('notes') || '').trim() };
+        ref: String(fd.get('ref') || '').trim(), project: fd.get('project') || '', notes: String(fd.get('notes') || '').trim(), win: e.win || '' };
       const file = fd.get('receipt'), hasFile = file && file.size;
       if (file && file.name && !file.size) { toast(`“${file.name}” is empty.`); return false; }
       if (hasFile && file.size > MAX_UPLOAD) { toast(`“${file.name}” is over 50 MB.`); return false; }
@@ -588,11 +623,12 @@ function moneySettings() {
     <p class="note full">What was in the hub’s account on that day. With it, Finances shows your bank balance: the opening balance plus income, minus expenses, from that day on.</p>
     <label class="full">Income categories<textarea name="catin" id="ms-catin" rows="6">${esc(cats('in').join('\n'))}</textarea></label>
     <label class="full">Expense categories<textarea name="catout" id="ms-catout" rows="8">${esc(cats('out').join('\n'))}</textarea></label>
-    <p class="note full">One per line. Renaming or removing a category here doesn’t change entries already in it.</p></div>`,
+    <p class="note full">One per line. Renaming or removing a category here doesn’t change entries already in it.</p>
+    ${st.dismissed?.length ? `<p class="note full">${st.dismissed.length} project win${st.dismissed.length === 1 ? '' : 's'} with money raised ${st.dismissed.length === 1 ? 'is' : 'are'} marked “Not hub income”. <button type="button" class="linkbtn" data-act="winUndismiss">Suggest ${st.dismissed.length === 1 ? 'it' : 'them'} again</button></p>` : ''}</div>`,
   { ok: 'Save', cb: fd => {
     const list = k => [...new Set(String(fd.get(k) || '').split('\n').map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 60);
     const ob = String(fd.get('opening') || '').trim(), next = { currency: fd.get('currency'), yearStart: +fd.get('yearStart'),
-      opening: ob === '' ? null : Math.round(parseFloat(ob.replace(',', '.')) * 100) / 100, openingDate: fd.get('openingDate') || '', categories: { in: list('catin'), out: list('catout') } };
+      opening: ob === '' ? null : Math.round(parseFloat(ob.replace(',', '.')) * 100) / 100, openingDate: fd.get('openingDate') || '', categories: { in: list('catin'), out: list('catout') }, ...(S.moneyWins ? { dismissed: moneySet().dismissed } : {}) };
     if (next.opening !== null && isNaN(next.opening)) { toast('The opening balance should be a number.'); return false; }
     if (next.opening !== null && !next.openingDate) { toast('Add the date of the opening balance.'); return false; }
     S.moneySet = next;
@@ -768,7 +804,7 @@ function render() {
   if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
     if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
     else { el.classList.add('pulse'); el.style.animationDelay = `${(p.start - Date.now()) / 1000}s`; if (!p.shown) { p.shown = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } } }
-  if (S.ui.flash) { const el = document.getElementById(`file-${S.ui.flash}`) || document.getElementById(`task-${S.ui.flash}`) || document.getElementById(`money-${S.ui.flash}`); S.ui.flash = '';
+  if (S.ui.flash) { const el = document.getElementById(`file-${S.ui.flash}`) || document.getElementById(`task-${S.ui.flash}`) || document.getElementById(`money-${S.ui.flash}`) || document.getElementById(`win-${S.ui.flash}`); S.ui.flash = '';
     if (el) { el.scrollIntoView({ block: 'center' }); setTimeout(() => el.classList.remove('flash'), 2600); } }
   if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
 }
@@ -1232,12 +1268,20 @@ const completedOn = p => [...p.history].reverse().find(h => h.to === 'Completed'
 function impactPanel(p, can) {
   if (!S.impactReady) return '';
   if (!p.wins) p.wins = []; // a project just added here
-  const totals = sumFigures(p.wins);
-  return `<section class="panel" id="impact"><h2>Impact <small class="mute">${p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
+  // A long list shows the latest 5, with "Show all" and, past 5 wins, a period to look at
+  if (S.ui.flash && p.wins.some(w => w.id === S.ui.flash)) { S.ui.wper[p.id] = 'all'; S.ui.wjust = S.ui.flash; } // a win opened from search, or just saved: keep it in view
+  const per = S.ui.wper[p.id] || 'all', r = per === 'all' ? null : reportRange(per);
+  const list = r ? p.wins.filter(w => inRange(w.date, r)) : p.wins, more = S.ui.wall[p.id];
+  const shown = list.filter((w, i) => i < 5 || more || w.id === S.ui.flash || w.id === S.ui.wjust);
+  const totals = sumFigures(list);
+  return `<section class="panel" id="impact"><div class="bar" style="margin:0 0 10px"><h2 style="margin:0">Impact <small class="mute">${r ? `${list.length} of ${p.wins.length}` : p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
+    <span class="grow"></span>${p.wins.length > 5 ? `<select aria-label="Wins from" data-change="winPer" data-p="${p.id}" style="width:auto">${opts(RPERIODS.map(([k, l]) => [k, l]), per)}</select>` : ''}</div>
     ${totals.length ? `<div class="impacttotals">${totals.map(f => `<div><b>${f.k === 'money' ? esc(money(f.n, f.cur)) : esc(num(f.n))}</b><span>${esc(f.k === 'money' ? `raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].short(f.n))}</span></div>`).join('')}</div>` : ''}
-    ${p.wins.map(w => `<div class="win${S.ui.flash === w.id ? ' flash' : ''}" id="win-${w.id}"><span class="winmark">${svg('star')}</span>
+    ${shown.map(w => `<div class="win${S.ui.flash === w.id ? ' flash' : ''}" id="win-${w.id}"><span class="winmark">${svg('star')}</span>
       <${can ? `button class="t taskbtn" data-act="winForm" data-p="${p.id}" data-w="${w.id}"` : 'div class="t taskbtn"'}><b>${esc(w.title)}</b>${w.details ? `<span class="tdet">${esc(w.details)}</span>` : ''}${figChips(w.figures)}<small class="mute">${fmt(w.date)}</small></${can ? 'button' : 'div'}>
       ${can ? `<button class="icon" data-act="delWin" data-p="${p.id}" data-w="${w.id}" aria-label="Delete win ${esc(w.title)}">${svg('trash')}</button>` : ''}</div>`).join('')
+      + (list.length > shown.length || (more && list.length > 5) ? `<button class="linkbtn winsmore" data-act="winsMore" data-p="${p.id}">${more ? 'Show only the latest 5' : `Show all ${list.length} wins`}</button>` : '')
+      || (r ? `<p class="mute">No wins in this period.</p>` : '')
       || `<p class="mute">${can ? 'No wins yet. Add what this project achieved: people reached, money raised, partners worked with, or anything else worth celebrating.' : 'No wins added yet.'}</p>`}
     ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="winForm" data-p="${p.id}">${svg('plus')}Add a win</button><span class="note">${S.lead && p.status === 'Completed' ? `You can add wins until ${fmt(addDays(completedOn(p) || today(), 30))}, 30 days after the project was completed.` : 'Wins and their figures add up on the Reports page.'}</span></div>` : ''}</section>`;
 }
@@ -1249,13 +1293,18 @@ const figRow = (f = { k: 'people', n: '' }) => `<div class="figrow">
   <button type="button" class="icon" data-act="figRemove" aria-label="Remove this figure">${svg('x')}</button></div>`;
 function winForm(pid, wid) {
   const p = proj(pid); p.wins ||= []; const w = p.wins.find(x => x.id === wid) || { date: today(), title: '', details: '', figures: [] };
+  // Only the hub's main login, which sees Finances
+  const toFin = !S.lead && S.moneyWins && S.money, linked = toFin && wid && S.money.find(e => e.win === wid);
   open(wid ? 'Edit win' : 'Add a win', `<label>What happened<input name="title" maxlength="200" value="${esc(w.title)}" required placeholder="e.g. Delivered 300 food boxes to three shelters"></label>
     <label>Date<input name="date" type="date" value="${esc(w.date)}" max="${addDays(today(), 366)}" required style="max-width:220px"></label>
     <label>Details (optional)<textarea name="details" maxlength="3000" placeholder="Who it helped, who you worked with, links to photos or press…">${esc(w.details || '')}</textarea></label>
     <div><div class="pickhead"><b>Figures</b> <span class="mute">optional: numbers that add up on the Reports page</span></div>
       <div id="figs">${w.figures.map(figRow).join('')}</div>
-      <button type="button" class="btn ghost sm" data-act="figAdd">${svg('plus')}Add a figure</button></div>`,
+      <button type="button" class="btn ghost sm" data-act="figAdd">${svg('plus')}Add a figure</button></div>
+    ${toFin ? (linked ? `<p class="note">${svg('money')} The money raised is in Finances as income (${cash(linked.amount)}). Change it there if the amount changed.</p>`
+      : `<label class="check"><input type="checkbox" name="tofin" checked> If there’s money raised, also add it to Finances as income</label>`) : ''}`,
     { ok: wid ? 'Save win' : 'Add win', cb: fd => {
+      const before = toFin ? moneySet().dismissed : null;
       const ks = fd.getAll('fk'), ls = fd.getAll('flabel'), cs = fd.getAll('fcur'), ns = fd.getAll('fn');
       const figures = ks.map((k, i) => ({ k, n: ns[i] === '' ? NaN : +ns[i], ...(k === 'money' ? { cur: cs[i] } : {}), ...(k === 'custom' ? { label: ls[i].trim() } : {}) }))
         .filter(f => isFinite(f.n) && f.n >= 0 && (f.k !== 'custom' || f.label));
@@ -1263,8 +1312,19 @@ function winForm(pid, wid) {
       const d = { title: fd.get('title').trim(), date: fd.get('date'), details: fd.get('details').trim(), figures };
       let win = p.wins.find(x => x.id === wid);
       if (win) Object.assign(win, d); else { win = { id: uid(), ...d }; p.wins.push(win); }
-      p.wins.sort((a, b) => b.date.localeCompare(a.date));
-      save(() => db.saveWin(win, p.id, H()), wid ? 'Win saved' : 'Win added');
+      p.wins.sort((a, b) => b.date.localeCompare(a.date)); S.ui.flash = win.id;
+      // Also into Finances: the amount raised in the hub's currency. Other currencies wait on the Finances page.
+      const cur = toFin && moneySet().currency, raised = toFin ? winRaised(win) : [], amount = Math.round(raised.filter(f => (f.cur || cur) === cur).reduce((a, f) => a + +f.n, 0) * 100) / 100;
+      const addFin = toFin && !linked && fd.get('tofin') && amount > 0, entry = addFin && { id: uid(), ...winEntry(win, p, amount) };
+      if (toFin && !linked && raised.length && !fd.get('tofin') && !moneySet().dismissed.includes(win.id)) S.moneySet = { ...moneySet(), dismissed: [...moneySet().dismissed, win.id] };
+      else if (toFin && fd.get('tofin') && moneySet().dismissed.includes(win.id)) S.moneySet = { ...moneySet(), dismissed: moneySet().dismissed.filter(x => x !== win.id) };
+      const settingsChanged = toFin && S.moneySet && JSON.stringify(S.moneySet.dismissed) !== JSON.stringify(before);
+      save(async () => {
+        await db.saveWin(win, p.id, H());
+        if (entry) { const saved = await db.saveMoney(entry, H()); S.money.unshift(saved); S.money.sort((a, b) => b.date.localeCompare(a.date)); }
+        if (settingsChanged) await db.saveMoneySettings(moneySet(), H());
+        render();
+      }, `${wid ? 'Win saved' : 'Win added'}${entry ? ` and ${cash(amount)} added to Finances as income` : ''}`);
     } });
   if (!wid) $('#figs').insertAdjacentHTML('beforeend', figRow());
 }
@@ -2736,6 +2796,13 @@ const A = {
     location.hash = 'projects';
   }),
   winForm: d => winForm(d.p, d.w),
+  winIncome: d => { const x = winsToRecord().find(x => x.w.id === d.w); if (!x) return;
+    moneyForm({ kind: 'in', prefill: { ...winEntry(x.w, x.p, x.amount || ''), ...(x.other.length ? { notes: `Money raised: ${x.other.map(f => money(f.n, f.cur)).join(', ')}, from the project win “${x.w.title}” in ${x.p.name}.` } : {}) } }); },
+  winNotIncome: d => { const st = moneySet(); S.moneySet = { ...st, dismissed: [...st.dismissed, d.w] }; render();
+    save(() => db.saveMoneySettings(S.moneySet, H()), 'Marked as not hub income'); },
+  winUndismiss: () => { S.moneySet = { ...moneySet(), dismissed: [] }; $('dialog[open]')?.close(); render(); save(() => db.saveMoneySettings(S.moneySet, H()), 'Project wins will be suggested again'); },
+  winFinAll: () => { S.ui.wfinAll = !S.ui.wfinAll; render(); },
+  winsMore: d => { S.ui.wall[d.p] = !S.ui.wall[d.p]; render(); },
   delWin: d => { const p = proj(d.p); p.wins = p.wins.filter(w => w.id !== d.w); render(); save(() => db.deleteWin(d.w), 'Win deleted'); },
   figAdd: () => { $('#figs').insertAdjacentHTML('beforeend', figRow({ k: 'people', n: '' })); $('#figs .figrow:last-child select').focus(); },
   figRemove: (d, e) => e.target.closest('.figrow').remove(),
@@ -3052,6 +3119,7 @@ const CHANGES = {
   msortSel: t => { const [k, dir] = t.value.split(':'); setSort(k, dir); },
   upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
   plCol: el => plImport(IMP.pl.rows, IMP.pl.label, $('#map-sheet')?.value, +el.value),
+  winPer: el => { S.ui.wper[el.dataset.p] = el.value; S.ui.wall[el.dataset.p] = false; render(); },
   mapAmount: el => { const w = $('#mdefwrap'); if (w) w.hidden = !el.value; },
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
   notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },

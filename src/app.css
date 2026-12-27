@@ -646,3 +646,10 @@ table.mmonths{width:100%;font-size:14px}
 #mdefwrap[hidden]{display:none!important}
 .moremap{margin:2px 0}.moremap>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--accent);padding:6px 0}
 .moremap>.maprows{margin-top:8px}
+.winsmore{display:block;margin:8px 0 0 34px;font-size:14px}
+.winmoney{list-style:none;padding:0;margin:8px 0}
+.winmoney li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.winmoney li .grow small{display:block}
+.winmoney .num{text-align:right;font-weight:700;white-space:nowrap}.winmoney .num small{display:block;font-weight:400}
+.winmoney .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:700px){.winmoney li{flex-wrap:wrap}.winmoney .acts{width:100%;justify-content:flex-start}}
