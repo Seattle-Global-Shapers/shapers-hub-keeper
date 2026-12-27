@@ -469,6 +469,7 @@ function moneyView() {
     <span class="grow"></span>
     <button class="btn" data-act="moneyForm" data-kind="in">${svg('plus')}Add income</button>
     <button class="btn" data-act="moneyForm" data-kind="out">${svg('plus')}Add expense</button>
+    <button class="btn ghost" data-act="importStart" data-kind="money">${svg('upload')}Import</button>
     <button class="btn ghost" data-act="exportMoney" ${nolist ? 'disabled' : ''}>${svg('download')}Download</button>
     <button class="btn ghost" data-act="printReport" ${nolist ? 'disabled' : ''} title="Print, or save as a PDF from the print window">${svg('documents')}Print</button>
     <button class="icon" data-act="moneySettings" aria-label="Finance settings" title="Settings: currency, financial year, opening balance, categories">${svg('gear')}</button></div>
@@ -476,6 +477,7 @@ function moneyView() {
   ${nolist ? `<section class="panel moneyintro"><h2>Keep your hub’s books here</h2>
     <p>Record money coming in (donations, grants, sponsorships) and going out (events, food, website, fiscal sponsor fees). Attach a photo or PDF of each receipt.
     Hubkeeper adds it all up into a profit and loss statement for any period, ready to download for your fiscal sponsor or tax return.</p>
+    <p>Already keep a spreadsheet? <button class="linkbtn" data-act="importStart" data-kind="money">Import it</button> (Excel, Google Sheets or CSV).</p>
     <p class="note">Only your hub’s main login sees Finances. Project leads don’t, and neither do Hubkeeper’s administrators.
     ${S.moneySet ? '' : `Amounts are in ${esc(st.currency)}; you can change that in <button class="linkbtn" data-act="moneySettings">settings</button>, along with when your financial year starts.`}</p></section>` : ''}
   <p class="note noprint" style="margin:-6px 0 14px">${esc(periodText(r))}${r.label ? ` (financial year ${esc(r.label)})` : ''}. Amounts in ${esc(st.currency)}.</p>
@@ -2292,6 +2294,96 @@ IMPORTERS.events = {
     return { msg: `${added} new, ${updated} updated${skipped ? `, ${skipped} skipped` : ''}`, changes, warn };
   }
 };
+// Income and expenses from a spreadsheet the hub already keeps: one entry per row
+const money$ = v => { // "$1,234.56", "(45.00)", "1.234,56 €", "-12", or a number
+  if (typeof v === 'number') return v;
+  let s = String(v ?? '').trim(); if (!s) return NaN;
+  const bare = s.replace(/[^\d()\-−.,]/g, ''), neg = /^\(.*\)$/.test(bare) || /^[-−]|[-−]$/.test(bare);
+  s = s.replace(/[^\d.,]/g, '');
+  const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) s = lastComma > lastDot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (lastComma >= 0) s = /,\d{1,2}$/.test(s) && (s.match(/,/g) || []).length === 1 ? s.replace(',', '.') : s.replace(/,/g, '');
+  else if ((s.match(/\./g) || []).length > 1 || /^\d{1,3}\.\d{3}$/.test(s)) s = s.replace(/\./g, ''); // 1.234.567 or 1.500: thousands
+  const n = parseFloat(s); return isNaN(n) ? NaN : neg ? -n : n;
+};
+IMPORTERS.money = {
+  title: 'Import income and expenses', what: 'one income or expense per row: a date and an amount, plus a description, category and anything else you track',
+  fields: [F('date', 'Date', true, ['date', 'transaction date', 'posted', 'posting date', 'day'], ['date']),
+    F('desc', 'Description', false, ['description', 'details', 'item', 'memo', 'narrative', 'particulars', 'what', 'purpose'], ['descr', 'detail', 'memo', 'item', 'purpose']),
+    F('amount', 'Amount (one column)', false, ['amount', 'value', 'total', 'sum', 'cost'], ['amount', 'value']),
+    F('in', 'Money in (income column)', false, ['income', 'money in', 'in', 'credit', 'credits', 'deposit', 'deposits', 'paid in', 'received', 'revenue', 'receipts'], ['income', 'moneyin', 'credit', 'deposit', 'paidin', 'received', 'revenue']),
+    F('out', 'Money out (expense column)', false, ['expense', 'expenses', 'money out', 'out', 'debit', 'debits', 'withdrawal', 'withdrawals', 'paid out', 'spent', 'payment', 'payments'], ['expens', 'moneyout', 'debit', 'withdraw', 'paidout', 'spent']),
+    F('type', 'Income or expense', false, ['type', 'income/expense', 'in/out', 'kind', 'direction', 'transaction type'], ['type', 'inout', 'direction']),
+    F('category', 'Category', false, ['category', 'account', 'class', 'budget line', 'line item', 'fund'], ['categ', 'account', 'class']),
+    F('party', 'Received from / paid to', false, ['payee', 'payer', 'vendor', 'supplier', 'donor', 'from', 'to', 'paid to', 'received from', 'who', 'name', 'company'], ['payee', 'payer', 'vendor', 'supplier', 'donor', 'paidto', 'receivedfrom', 'tofrom', 'fromto']),
+    F('ref', 'Reference', false, ['reference', 'ref', 'invoice', 'invoice number', 'cheque', 'check', 'check number', 'transaction id', 'receipt number'], ['ref', 'invoice', 'cheque', 'checkn']),
+    F('project', 'Project', false, ['project', 'event', 'program', 'programme'], ['project']),
+    F('notes', 'Notes', false, ['notes', 'note', 'comments', 'comment'], ['note', 'comment'])],
+  get extra() { return `<label>Rows with only an amount<select id="map-mdefault" name="mdefault">${opts([['sign', 'Amounts below zero are expenses, the rest income'], ['out', 'They’re all expenses'], ['in', 'They’re all income']], 'sign')}</select></label>
+    <p class="note">Use “Amount” for a single amount column (with “Income or expense” if your file has one), or “Money in” and “Money out” if it keeps them in separate columns.
+    Amounts are recorded in ${esc(moneySet().currency)}. Rows already in Finances (same date, amount and description) are skipped, so importing the same file twice doesn’t double up. Receipts can be attached afterwards.</p>`; },
+  check: col => !col('date') ? 'Choose which column holds the date.' : col('amount') || col('in') || col('out') ? '' : 'Choose the column with the amount, or the money in and money out columns.',
+  sample: [['Hub accounts 2026'], [], ['Date', 'Description', 'Category', 'Paid to / from', 'Money in', 'Money out', 'Ref'],
+    ['01/15/2026', 'Annual grant', 'Grants', 'Community Foundation', '$2,500.00', '', 'GR-2026'],
+    ['02/03/2026', 'Website hosting', 'Website and software', 'Squarespace', '', '$23.00', ''],
+    ['02/12/2026', 'Pizza for February monthly meeting', 'Food', 'Tony’s Pizza', '', '(64.50)', 'INV 1182'],
+    ['03/20/2026', 'Spring fundraiser ticket sales', 'Fundraising events', '', '1,120.00', '', ''],
+    ['03/31/2026', 'Fiscal sponsor quarterly fee', 'Fiscal sponsor fees', 'Seattle Foundation', '', '56.00', ''],
+    ['', 'Total', '', '', '3,620.00', '143.50', '']],
+  apply(rows, get, order, fd) {
+    const def = fd.get('mdefault'), changes = [], warn = [], add = [];
+    let skipped = 0, dup = 0;
+    const key = e => `${e.date}|${e.kind}|${cents(e.amount)}|${plain(e.desc)}`;
+    const have = new Set(S.money.map(key));
+    const kindOf = v => { const x = String(v ?? '').trim().toLowerCase(); if (!x) return '';
+      if (/^(in|\+|cr|credit|income|revenue|receipt|deposit|donation|grant|sponsor|money in|paid in)/.test(x)) return 'in';
+      if (/^(out|-|dr|debit|expense|expenditure|cost|payment|withdraw|purchase|spend|money out|paid out|fee)/.test(x)) return 'out'; return ''; };
+    const catFor = (kind, v) => { const x = String(v ?? '').trim().slice(0, 80); if (!x) return kind === 'in' ? 'Other income' : 'Other expenses';
+      return moneyCats(kind).find(c => c.toLowerCase() === x.toLowerCase()) || moneyCats(kind === 'in' ? 'out' : 'in').find(c => c.toLowerCase() === x.toLowerCase()) || x; };
+    const unknownProj = new Set();
+    rows.forEach((r, ri) => {
+      const n = ri + 1, date = toISO(get(r, 'date'), order), desc0 = String(get(r, 'desc') ?? '').trim();
+      if (!date) { if (/total|balance|sum/i.test(desc0 + String(get(r, 'date') ?? ''))) return; // a totals row, not an entry
+        skipped++; warn.push(`Row ${n}: skipped, ${String(get(r, 'date') ?? '').trim() ? 'date not recognised' : 'no date'}`); return; }
+      if (/^(total|subtotal|opening balance|closing balance|balance)/i.test(desc0)) return;
+      const lines = []; // a row with both money in and money out becomes two entries
+      const ai = money$(get(r, 'in')), ao = money$(get(r, 'out')), a = money$(get(r, 'amount'));
+      // In separate columns, the column decides: brackets or a minus sign there are just how some sheets show amounts
+      if (!isNaN(ai) && ai) lines.push(['in', Math.abs(ai)]);
+      if (!isNaN(ao) && ao) lines.push(['out', Math.abs(ao)]);
+      if (!lines.length && !isNaN(a) && a) {
+        const t = kindOf(get(r, 'type'));
+        lines.push([t || (def === 'sign' ? (a < 0 ? 'out' : 'in') : def), Math.abs(a)]);
+      }
+      if (!lines.length) { const raw = [get(r, 'amount'), get(r, 'in'), get(r, 'out')].map(v => String(v ?? '').trim()).filter(Boolean);
+        skipped++; warn.push(`Row ${n}: skipped, ${raw.length ? `amount “${raw[0]}” not recognised` : 'no amount'}`); return; }
+      const pn = String(get(r, 'project') ?? '').trim(), p = pn ? S.projects.find(x => x.name.toLowerCase() === pn.toLowerCase()) : null;
+      if (pn && !p) unknownProj.add(pn);
+      for (const [kind, amt] of lines) {
+        const amount = Math.round(amt * 100) / 100;
+        if (amount >= 1e12) { skipped++; warn.push(`Row ${n}: skipped, the amount is too large`); continue; }
+        const category = catFor(kind, get(r, 'category'));
+        const e = { id: uid(), kind, date, amount, category, desc: (desc0 || String(get(r, 'party') ?? '').trim() || category).slice(0, 300),
+          party: String(get(r, 'party') ?? '').trim().slice(0, 200), ref: String(get(r, 'ref') ?? '').trim().slice(0, 100), project: p?.id || '', notes: String(get(r, 'notes') ?? '').trim().slice(0, 3000) };
+        if (have.has(key(e))) { dup++; continue; }
+        have.add(key(e)); add.push(e);
+      }
+    });
+    if (unknownProj.size) warn.push(`Not found in Projects, so left unlinked: ${[...unknownProj].slice(0, 6).join(', ')}${unknownProj.size > 6 ? '…' : ''}`);
+    const newCats = ['in', 'out'].flatMap(k => [...new Set(add.filter(e => e.kind === k).map(e => e.category))].filter(c => !moneyCats(k).includes(c)));
+    if (newCats.length) warn.push(`New categories: ${newCats.slice(0, 8).join(', ')}${newCats.length > 8 ? '…' : ''}. Rename or tidy them up in Finance settings if you like.`);
+    if (dup) warn.push(`${dup} row${dup === 1 ? ' was' : 's were'} already in Finances, so ${dup === 1 ? 'it was' : 'they were'} skipped.`);
+    const inc = add.filter(e => e.kind === 'in'), exp = add.filter(e => e.kind === 'out');
+    add.slice(0, 40).forEach(e => changes.push(`${fmt(e.date)} · ${e.desc} · ${KIND[e.kind]} ${cash(e.amount)} · ${e.category}`));
+    if (add.length > 40) changes.push(`…and ${add.length - 40} more`);
+    if (add.length) {
+      S.money = [...add, ...S.money].sort((a, b) => b.date.localeCompare(a.date));
+      S.ui.mperiod = 'all'; S.ui.mkind = 'all'; S.ui.mcat = ''; S.ui.mq = '';
+      save(() => db.saveMoneyMany(add, H()), `Imported ${add.length} entr${add.length === 1 ? 'y' : 'ies'}`);
+    }
+    return { msg: `${inc.length} income and ${exp.length} expense${exp.length === 1 ? '' : 's'} added${skipped ? `, ${skipped} skipped` : ''}`, changes, warn };
+  }
+};
 // Times as people type them in spreadsheets: 18:00, 6pm, 6:30 PM, or Excel's fraction of a day
 function toTime(v) {
   if (v === '' || v == null) return '';
@@ -2310,7 +2402,7 @@ function importStart(kind) {
   open(I.title, `<p>Upload a spreadsheet with ${I.what}. Excel (.xlsx) and CSV files work, and so does a Google Sheet downloaded as either. Column headings can be anywhere in the first few rows.</p>
     <p><label class="btn ghost" for="impfile" style="font-size:16px">${svg('upload')}Choose a file</label><input type="file" id="impfile" accept=".csv,.xlsx,.xls" hidden></p>
     <button type="button" class="linkbtn" data-act="impSample">Or try it with a sample spreadsheet</button>
-    <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : kind === 'events' ? 'Events already in the app (same title and date) get their attendance updated, not duplicated. People are matched to members by name or email.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
+    <p class="note">Next you’ll match your columns to the app’s fields and see a preview. Nothing changes until you confirm. ${kind === 'members' ? 'Members already in the app (matched by email) are updated, not duplicated.' : kind === 'events' ? 'Events already in the app (same title and date) get their attendance updated, not duplicated. People are matched to members by name or email.' : kind === 'money' ? 'Rows already in Finances (same date, amount and description) are skipped, so nothing is entered twice.' : 'Projects already in the app (matched by name) are updated, not duplicated. Lead and team are matched to members by name or email.'}</p>`, { ok: '' });
 }
 // The spreadsheet reader is loaded only when someone imports an Excel file
 /* ---------- Download the hub's data as a spreadsheet ---------- */
@@ -2363,7 +2455,9 @@ async function exportHub(first) {
 
 const loadScript = src => new Promise((ok, no) => { if (window.XLSX) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
 function parseCSV(text) {
-  const semi = !text.slice(0, 1000).includes(',') && text.includes(';');
+  // Semicolons (common where a comma is the decimal mark) when the first line has more of them than commas
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '', count = (t, c) => t.split(c).length - 1;
+  const semi = count(first, ';') > count(first, ',');
   const rows = []; let row = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];

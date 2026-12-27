@@ -47,7 +47,7 @@ Each hub's leadership team signs in with the hub's shared account and can:
   defaults (sent from the hub's Gmail: added to a project, assigned a task, and a reminder 2 days
   before a task is due), and
   "Sign out of all devices" for leadership handover.
-- **Import**: members and projects from Excel (.xlsx) or CSV files, with column matching,
+- **Import**: members, projects, past events and finances from Excel (.xlsx) or CSV files, with column matching,
   a preview and a list of what changed.
 - **Global admin**: approve or decline new hubs.
 
@@ -301,6 +301,11 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
 - Deleted entries go to Recently deleted with their receipt; the stored receipt is removed when the copy is
   deleted for good. Finances are in the nightly backups, the hub's full spreadsheet download and search.
 - The download has three sheets: Profit and loss, Transactions (amounts as numbers) and By month.
+- **Import** brings in a spreadsheet the hub already keeps (Excel, Google Sheets or CSV), one entry per row.
+  Columns are matched automatically and can be changed: either one amount column (with an optional
+  income/expense column, or minus signs and brackets for expenses) or separate money in and money out columns.
+  Amounts like `$1,234.56`, `(45.00)` and `1.234,56` are understood, totals rows are left out, and rows already in
+  Finances (same date, kind, amount and description) are skipped, so importing the same file twice adds nothing.
 
 ## Other languages
 

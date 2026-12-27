@@ -122,6 +122,11 @@ export const saveMoney = (e, hubId) => sb.from('money_entries').upsert({
   id: e.id, hub_id: hubId, kind: e.kind, date: e.date, amount: e.amount, category: e.category, description: e.desc,
   party: e.party || '', reference: e.ref || '', project_id: e.project || null, notes: e.notes || ''
 }).select().single().then(must).then(moneyOut);
+export async function saveMoneyMany(list, hubId) {
+  for (let i = 0; i < list.length; i += 500) must(await sb.from('money_entries').insert(list.slice(i, i + 500).map(e => ({
+    id: e.id, hub_id: hubId, kind: e.kind, date: e.date, amount: e.amount, category: e.category, description: e.desc,
+    party: e.party || '', reference: e.ref || '', project_id: e.project || null, notes: e.notes || '' }))));
+}
 export const deleteMoney = id => trashDelete('money', [id], 'money_entries');
 export const saveMoneySettings = (st, hubId) => sb.from('finance_settings').upsert({
   hub_id: hubId, currency: st.currency, year_start: st.yearStart, opening_balance: st.opening ?? null, opening_date: st.openingDate || null,
