@@ -283,6 +283,22 @@ totals for the period, a monthly chart of any figure, totals by project and the 
 Deleted wins go to Recently deleted like everything else, and come back with their project. Needs the SQL file
 `supabase/migrations/20270103000000_project_impact.sql`.
 
+## Other languages
+
+Hubkeeper is written in English. People can read it in their own language with their browser's built-in
+translation (Chrome, Edge, Safari, Firefox):
+
+- Names people typed in (members, hubs, files), email addresses and a few product names are marked
+  "don't translate", so the browser leaves them as they are. Everything else translates.
+- People whose browser is set to another language see a short tip on Home with the steps for their browser,
+  until they close it. The same steps are under **Account → Language**.
+- What people type is always saved as typed.
+
+To choose which languages to translate Hubkeeper into properly later, the global admin page has
+**Hubs by country and language**: approved hubs per country, and the languages that would help the most hubs
+(from each country's main languages, in `src/languages.js`). It can be downloaded as a spreadsheet. It shows
+only countries and counts, nothing from inside hubs.
+
 ## Error alerts
 
 When something breaks for someone, Hubkeeper records it: crashes in the page, changes that couldn't

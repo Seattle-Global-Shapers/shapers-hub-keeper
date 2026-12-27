@@ -593,3 +593,19 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .pcol{display:flex;flex-direction:column;gap:18px;min-width:0}
 .pcol>.panel{margin:0}
 @media(max-width:1000px){.projgrid{grid-template-columns:minmax(0,1fr)}}
+/* Reading Hubkeeper in another language */
+.trtip{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin-bottom:18px;border-radius:14px;background:var(--pale);border:1px solid var(--line)}
+.trtip .trico{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--accent)}
+.trtip .trico svg{width:18px;height:18px}
+.trtip p{margin:4px 0 0;font-size:14px;color:var(--mute)}
+.howto{margin-top:10px;font-size:14px}.howto summary{cursor:pointer;font-weight:600;color:var(--mute)}
+.howto ul{margin:8px 0 0;padding-left:18px;color:var(--mute)}.howto li{margin:4px 0}
+/* Hubs by country and language */
+#hubsworld h3{margin:14px 0 4px;font-size:15px}
+.langrows .row>span:first-child{display:flex;flex-direction:column;min-width:0}
+.langrows .row>span:first-child small{font-size:12px}
+.langrows .row .flag{display:inline-block;vertical-align:-2px;margin-right:6px;border-radius:2px}
+#hubsworld .howto .rows{padding:0;color:inherit}
+.worldcols{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+@media(max-width:800px){.worldcols{grid-template-columns:1fr}}
+.langrows .row{grid-template-columns:minmax(0,12em) minmax(0,1fr) 3em}

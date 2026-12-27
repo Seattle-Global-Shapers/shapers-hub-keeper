@@ -2,6 +2,7 @@
 // Each change updates S, re-renders straight away, and is saved to the database in the background.
 import * as db from './db.js';
 import COUNTRIES, { countryCode } from './countries.js';
+import { languagesOf, languageName } from './languages.js';
 import { brandMark } from './brand.js';
 import { flag, locate, weather, worldReady, loadWorld, worldMap } from './visuals.js';
 {
@@ -385,6 +386,111 @@ function markOpenRead() {
   const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
   if (c?.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
 }
+/* ---------- Hubs by country and language (global admin) ----------
+   Where approved hubs are, and the main languages of their countries, to choose which languages to
+   translate Hubkeeper into. A hub counts once for each main language of its country. */
+function hubsWorld() {
+  const hubs = S.adminHubs || [], total = hubs.length;
+  const byCountry = new Map(), byLang = new Map();
+  hubs.forEach(h => {
+    const c = (h.country || '').trim() || 'Country not set';
+    byCountry.set(c, (byCountry.get(c) || 0) + 1);
+    const langs = languagesOf(countryCode(h.country));
+    (langs.length ? langs : ['?']).forEach(l => { const x = byLang.get(l) || { hubs: 0, countries: new Set() }; x.hubs++; x.countries.add(c); byLang.set(l, x); });
+  });
+  const countries = [...byCountry].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const langs = [...byLang].map(([l, x]) => ({ l, name: l === '?' ? 'Unknown (country not set)' : languageName(l), hubs: x.hubs, countries: [...x.countries] })).sort((a, b) => b.hubs - a.hubs || a.name.localeCompare(b.name));
+  return { total, countries, langs };
+}
+function hubsWorldPanel() {
+  if (!S.adminHubs) return '';
+  const { total, countries, langs } = hubsWorld();
+  if (!total) return `<section class="panel" id="hubsworld"><h2>Hubs by country and language</h2><p class="mute">No approved hubs yet.</p></section>`;
+  const pct = n => Math.round(n / total * 100);
+  const notEn = langs.filter(x => x.l !== 'en' && x.l !== '?'), en = langs.find(x => x.l === 'en')?.hubs || 0;
+  const row = (label, n, sub = '') => `<li class="row"><span><span>${label}</span>${sub ? `<small class="mute">${sub}</small>` : ''}</span><span class="track"><i style="width:${pct(n)}%"></i></span><b>${n}</b></li>`;
+  return `<section class="panel" id="hubsworld" style="grid-column:1/-1"><h2>Hubs by country and language</h2>
+    <p class="note">${total} approved hub${total === 1 ? '' : 's'} in ${countries.filter(c => c[0] !== 'Country not set').length} countr${countries.length === 1 ? 'y' : 'ies'}. ${en ? `${en} (${pct(en)}%) ${en === 1 ? 'is' : 'are'} in countries where English is a main language.` : ''}</p>
+    <div class="worldcols"><div><h3>Languages that would help the most hubs</h3>
+    <p class="note">Each hub counts once for every main language of its country, so these add up to more than ${total}.</p>
+    ${notEn.length ? `<ul class="rows langrows">${notEn.slice(0, 10).map(x => row(esc(x.name), x.hubs, `${x.countries.length} countr${x.countries.length === 1 ? 'y' : 'ies'}`)).join('')}</ul>` : '<p class="mute">Every hub so far is in a country where English is a main language.</p>'}
+    ${notEn.length > 10 ? `<details class="howto"><summary>All ${notEn.length} languages</summary><ul class="rows langrows">${notEn.slice(10).map(x => row(esc(x.name), x.hubs)).join('')}</ul></details>` : ''}
+    </div><div><h3>Countries</h3><p class="note">Where approved hubs are.</p>
+    <ul class="rows langrows">${countries.slice(0, 10).map(([c, n]) => row(`${flag(c)} ${esc(c)}`, n)).join('')}</ul>
+    ${countries.length > 10 ? `<details class="howto"><summary>All ${countries.length} countries</summary><ul class="rows langrows">${countries.slice(10).map(([c, n]) => row(`${flag(c)} ${esc(c)}`, n)).join('')}</ul></details>` : ''}</div></div>
+    <div class="bar" style="margin:14px 0 0"><button class="btn ghost" data-act="exportWorld">${svg('download')}Download</button><span class="note">Country and language counts only; nothing from inside hubs.</span></div></section>`;
+}
+async function exportWorld() {
+  try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
+  const { total, countries, langs } = hubsWorld(), X = window.XLSX, wb = X.utils.book_new();
+  const add = (n, rows) => { const ws = X.utils.json_to_sheet(rows); ws['!cols'] = Object.keys(rows[0] || {}).map(k => ({ wch: Math.max(k.length, ...rows.map(r => String(r[k] ?? '').length)) + 2 })); X.utils.book_append_sheet(wb, ws, n); };
+  add('Languages', langs.map(x => ({ Language: x.name, Hubs: x.hubs, '% of hubs': Math.round(x.hubs / total * 100) + '%', Countries: x.countries.join(', ') })));
+  add('Countries', countries.map(([c, n]) => ({ Country: c, Hubs: n, 'Main languages': languagesOf(countryCode(c)).map(languageName).join(', ') })));
+  X.writeFile(wb, `Hubkeeper - hubs by country and language - ${today()}.xlsx`);
+  toast('Downloaded');
+}
+
+/* ---------- Reading Hubkeeper in another language ----------
+   Browsers can translate any page (Chrome, Edge, Safari, Firefox). Names people typed in (members, hubs,
+   files) and email addresses are marked "don't translate", so "Grace Lee" doesn't become "Gracia Lee"
+   and a file keeps the name it downloads with. Everything else translates. */
+let keepRe = null, keepKey = '';
+const escRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function keepPattern() {
+  const words = [S.hub?.name, ...(S.members || []).map(m => m.name), ...(S.hubDirectory || []).map(h => h.name),
+    ...(S.folders || []).flatMap(f => (f.files || []).map(x => x.name)), 'Hubkeeper', 'Toplink', 'Google Meet', 'Global Shapers']
+    .filter(w => w && w.trim().length > 1).map(w => w.trim());
+  const key = words.join('\u0001');
+  if (key !== keepKey) {
+    keepKey = key;
+    const alts = [...new Set(words)].sort((a, b) => b.length - a.length).map(escRe).join('|');
+    keepRe = new RegExp(`[^\\s@<>()"',;:]+@[^\\s@<>()"',;:]+\\.[a-z]{2,}|(?<![\\p{L}\\p{N}])(?:${alts})(?![\\p{L}\\p{N}])`, 'giu');
+  }
+  return keepRe;
+}
+function keepNames(root = document.body) {
+  if (!S.auth || !root) return;
+  const re = keepPattern(), skip = '[translate=no],script,style,textarea,select,title,svg,code,kbd';
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeValue.trim().length > 1 && !n.parentElement?.closest(skip) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+  const hits = []; while (tw.nextNode()) { re.lastIndex = 0; if (re.test(tw.currentNode.nodeValue)) hits.push(tw.currentNode); }
+  for (const n of hits) {
+    const t = n.nodeValue, parent = n.parentElement;
+    re.lastIndex = 0; const ms = [...t.matchAll(re)];
+    // The whole text is a name: mark its element rather than adding a wrapper
+    if (ms.length === 1 && ms[0][0] === t.trim() && parent.childNodes.length === 1 && !parent.matches('button,a,label,h1,h2,h3')) { parent.translate = false; continue; }
+    const frag = document.createDocumentFragment(); let i = 0;
+    for (const m of ms) { frag.append(t.slice(i, m.index)); const sp = document.createElement('span'); sp.translate = false; sp.textContent = m[0]; frag.append(sp); i = m.index + m[0].length; }
+    frag.append(t.slice(i)); n.replaceWith(frag);
+  }
+  // Dropdown choices can't hold a wrapper: a choice that's just a name is marked itself
+  root.querySelectorAll?.('option').forEach(o => { re.lastIndex = 0; const m = o.text.trim().match(re); if (m && m[0] === o.text.trim()) o.translate = false; });
+}
+const BROWSER = (() => { const u = navigator.userAgent, phone = /Android|iPhone|iPad|Mobile/.test(u);
+  return /Edg\//.test(u) ? 'edge' : /Firefox\//.test(u) ? 'firefox' : /Chrome\/|CriOS/.test(u) ? (phone ? 'chromephone' : 'chrome') : /Safari\//.test(u) ? (phone ? 'safariphone' : 'safari') : 'other'; })();
+const HOWTO = {
+  chrome: 'In Chrome, right-click anywhere on the page and choose <b>Translate to…</b>, or click the translate icon at the right of the address bar.',
+  edge: 'In Edge, click the translate icon in the address bar, or right-click the page and choose <b>Translate to…</b>.',
+  safari: 'In Safari, open the <b>View</b> menu and choose <b>Translation</b>, or click the translate icon in the address bar.',
+  safariphone: 'In Safari, tap <b>aA</b> (or the page menu) in the address bar, then <b>Translate to…</b>.',
+  chromephone: 'In Chrome, tap the <b>⋮</b> menu, then <b>Translate…</b>.',
+  firefox: 'In Firefox, click the translation icon in the address bar (or open the menu and choose <b>Translate page…</b>).',
+  other: 'Most browsers can translate the page from their menu: look for <b>Translate</b>.'
+};
+const myLang = () => (navigator.languages?.[0] || navigator.language || 'en').toLowerCase();
+const otherLang = () => !myLang().startsWith('en');
+const langLabel = () => { try { return new Intl.DisplayNames([myLang()], { type: 'language' }).of(myLang().split('-')[0]); } catch { return ''; } };
+// Shown once (until closed) to people whose browser is set to another language, on Home or Projects
+function translateTip() {
+  if (!otherLang() || localStorage.getItem('hk.trtip') || !['home', 'projects'].includes(S.ui.route.split('-')[0])) return '';
+  return `<section class="trtip" id="trtip"><span class="trico">${svg('globe')}</span><div class="grow"><b>Read Hubkeeper in ${esc(langLabel() || 'your language')}</b>
+    <p>Hubkeeper is written in English, and your browser can translate it for you. ${HOWTO[BROWSER]} Names, email addresses and file names stay as they are.</p></div>
+    <button class="icon" data-act="hideTrTip" aria-label="Close" title="Close">${svg('x')}</button></section>`;
+}
+const translatePanel = () => `<section class="panel" id="language"><h2>Language</h2>
+  <p class="note">Hubkeeper is written in English, and your browser can show it in your language. ${HOWTO[BROWSER]}</p>
+  <details class="howto"><summary>Other browsers and phones</summary><ul>${['chrome', 'edge', 'safari', 'firefox', 'chromephone', 'safariphone'].filter(k => k !== BROWSER).map(k => `<li>${HOWTO[k]}${/phone/.test(k) ? ' (on a phone)' : ''}</li>`).join('')}</ul></details>
+  <p class="note" style="margin-top:10px">The translation is done by your browser, so it can be a little clumsy. Names, email addresses and file names stay as they are. Anything you type is saved as you typed it.</p></section>`;
+
 // On phones, table rows become cards: each value shows its column's name (from the table's headings)
 function labelCells() {
   document.querySelectorAll('table.stack').forEach(t => {
@@ -402,12 +508,13 @@ function render() {
     $('#top').innerHTML = `<button class="icon menu" data-act="menu" aria-label="Open menu${unreadTotal() ? `, ${unreadTotal()} unread messages` : ''}">${svg('menu')}${unreadTotal() ? `<i class="mbadge" aria-hidden="true">${countLabel(unreadTotal())}</i>` : ''}</button>${base !== (S.lead ? 'projects' : 'home') ? `<button class="backbtn" data-act="back" aria-label="Go back">${svg('left')}<span>Back</span></button>` : ''}<h1 class="pt">${TITLES[base] || 'Home'}</h1><span class="grow"></span>${H() || S.lead ? '<span class="gslot"></span>' : ''}<button class="icon modebtn" data-act="mode" aria-label="${isDark() ? 'Switch to light mode' : 'Switch to dark mode'}" title="${isDark() ? 'Light mode' : 'Dark mode'}">${svg(isDark() ? 'sun' : 'moon')}</button>`;
   }
   const v = VIEWS[base] || VIEWS.home;
-  $('#main').innerHTML = termsBar() + (S.auth ? deletionBanner() : '') + v(r.slice(base.length + 1));
+  $('#main').innerHTML = termsBar() + (S.auth ? deletionBanner() + translateTip() : '') + v(r.slice(base.length + 1));
   if (keep) { const el = document.getElementById(keep[0]); if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } }
   const feed = $('.feed'); if (feed) feed.scrollTop = feed.scrollHeight;
   if (S.auth) mountSearch();
   tabBadge();
   labelCells();
+  keepNames(document.body);
   // Kept for a few seconds, so a page that redraws itself while loading (Account) keeps pointing
   if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
     if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
@@ -421,7 +528,7 @@ function toast(msg, undo, action) {
   if (t.parentNode !== host) host.append(t);
   t.innerHTML = esc(msg) + (undo ? ` <button type="button" class="undo" data-act="undo" data-id="${esc(undo)}">Undo</button>` : '')
     + (action ? ` <button type="button" class="undo" data-act="toastGo" data-a="${esc(action.act)}" data-id="${esc(action.id)}" data-go="${esc(action.go)}">${esc(action.label)}</button>` : '');
-  t.classList.toggle('acts', !!(undo || action)); t.classList.add('show');
+  t.classList.toggle('acts', !!(undo || action)); t.classList.add('show'); keepNames(t);
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), undo || action ? 10000 : 3600);
 }
 
@@ -448,6 +555,7 @@ function open(title, body, { ok = 'Save', danger = false, cb = null, left = '' }
   dlg.showModal();
   const first = dform.querySelector('input:not([type=checkbox]),select,textarea'); if (first) first.focus();
   if ($('.hubtz')) hubTimes();
+  keepNames(dform);
 }
 function confirmBox(title, text, ok, cb) { open(title, `<p>${text}</p>`, { ok, danger: true, cb }); }
 dform.addEventListener('submit', e => {
@@ -1186,6 +1294,7 @@ VIEWS.account = () => {
       <p class="note" style="margin-bottom:12px">Download everything as an Excel spreadsheet (it opens in Google Sheets and Numbers too): members, attendance, events, projects and tasks, one sheet each. Handy for reports, handovers, or keeping your own copy.</p>
       <div class="bar" style="margin:0"><button class="btn ghost" data-act="exportHub">${svg('download')}Download as spreadsheet</button></div></section>
     ${trashPanel()}
+    ${translatePanel()}
     <section class="panel"><h2>Security and handover</h2>
       <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
       <p class="note" style="margin:12px 0">When leadership changes: pass on the hub email login and its backup codes, change the password, then sign out all devices so last year’s team is logged out.</p>
@@ -1257,6 +1366,7 @@ VIEWS.admin = () => `<div class="cols">
   ${problemsPanel()}
   ${backupPanel()}
   <section class="panel"><h2>Hubs on the platform</h2><p class="big">${S.approvedCount}<small>approved hubs</small></p></section>
+  ${hubsWorldPanel()}
   <section class="panel"><h2>Global admins</h2><div class="li"><span class="av">You</span><span class="t"><b>You</b><small>Can approve hubs and post announcements. Cannot see inside hubs’ data.</small></span></div>
     <p class="note" style="margin-top:10px">Admins are added in the database (see the README).</p></section>
   ${H() ? '' : `<section class="panel"><h2>Announcements</h2><p class="note">Post to every hub from <a href="#messages">Messages</a>, in “All hubs”.</p></section>`}
@@ -1673,6 +1783,7 @@ function searchResults() {
   if (gActive >= gList.length) gActive = gList.length - 1;
   let i = 0;
   box.innerHTML = groups.length ? groups.map(([g, l, n]) => `<div class="gsgroup"><b>${g}${n > l.length ? ` <small class="mute">${l.length} of ${n}</small>` : ''}</b>${l.map(x => { const k = i++;
+  keepNames(box);
       return `<button type="button" role="option" id="gres-${k}" class="gsitem${k === gActive ? ' on' : ''}" aria-selected="${k === gActive}" data-act="searchPick" data-i="${k}" tabindex="-1">
         ${x.av ? `<span class="av">${esc(ini(x.av))}</span>` : `<span class="gsicon">${svg(x.icon)}</span>`}<span class="grow"><span class="gst">${esc(x.title)}</span><small class="mute">${esc(x.sub)}</small></span></button>`; }).join('')}</div>`).join('')
     + (groups.some(([, l, n]) => n > l.length) ? '<p class="note gsmore">Type more to narrow it down.</p>' : '')
@@ -2389,6 +2500,8 @@ const A = {
   },
   coverRemove: () => { S.hub.cover = ''; render(); saveHub({ cover: '' }).then(() => toast('Cover photo removed')); },
   printReport: () => window.print(),
+  exportWorld: () => exportWorld(),
+  hideTrTip: () => { localStorage.setItem('hk.trtip', '1'); $('#trtip')?.remove(); },
   openWin: d => { S.ui.flash = d.w; goto('project-' + d.p); },
   exportReport: () => exportReport(),
   mode: () => { localStorage.setItem('hk.mode', isDark() ? 'light' : 'dark'); applyMode(); render(); },
