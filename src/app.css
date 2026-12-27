@@ -640,3 +640,6 @@ table.mmonths{width:100%;font-size:14px}
 .pl th.num{text-align:right}
 #mf-newcat[hidden]{display:none!important}
 @media(max-width:600px){table.mmonths{font-size:12.5px}table.mmonths th,table.mmonths td{padding-left:4px;padding-right:4px}}
+.plchecks{list-style:none;padding:0;margin:4px 0;font-size:14px}.plchecks li{margin:4px 0}
+.plchecks .okline{color:var(--ok)}.plchecks .warnline{color:var(--warn)}
+.plprev td small{display:block;font-size:12px}.plprev select{min-height:34px;padding:4px 8px;font-size:14px}

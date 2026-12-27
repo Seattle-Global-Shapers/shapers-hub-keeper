@@ -2498,7 +2498,107 @@ function toISO(v, order) {
 const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z]/g, '');
 const exactField = (f, h) => f.alias.some(a => norm(a) === norm(h));
 const looseField = (f, h) => f.has.some(k => norm(h).includes(k));
+/* A profit and loss summary instead of a list: section headings (Revenue, Expenses), one line per
+   category with its total, maybe group headings and Total rows, and usually no dates. Each line becomes
+   one entry on a date the hub picks; the file's own totals are used to check it adds up. */
+const PL_IN = /^(revenue|revenues|income|incomes|receipts|money in|funding|sources of funds)\b/i;
+const PL_OUT = /^(expense|expenses|expenditure|expenditures|costs|spending|money out|uses of funds|outgoings)\b/i;
+const PL_TOTAL = /^(total|net|gross|subtotal|sub-total|profit|loss|surplus|deficit|balance|closing|opening)\b/i;
+function plRead(rows) {
+  const width = Math.max(0, ...rows.slice(0, 300).map(r => r.length));
+  const text = c => rows.filter(r => typeof r[c] === 'string' && /[a-z]/i.test(r[c]) && isNaN(money$(r[c]))).length;
+  const nums = c => rows.filter(r => r[c] !== '' && r[c] != null && !(r[c] instanceof Date) && !isNaN(money$(r[c]))).length;
+  const cols = [...Array(width).keys()];
+  const labelCol = cols.reduce((a, c) => text(c) > text(a) ? c : a, 0);
+  const amountCols = cols.filter(c => c !== labelCol && nums(c) >= 2);
+  return { labelCol, amountCols };
+}
+function looksLikePL(rows) {
+  if (rows.slice(0, 10).some(r => r.some(h => exactField(IMPORTERS.money.fields[0], h) || looseField(IMPORTERS.money.fields[0], h)))) return false; // it has a date column
+  const { labelCol, amountCols } = plRead(rows);
+  const labels = rows.map(r => String(r[labelCol] ?? '').trim());
+  return amountCols.length > 0 && labels.some(l => PL_IN.test(l) || PL_OUT.test(l));
+}
+// The heading above an amount column ("2026", "Amount", "Actual")
+// The heading above an amount column ("2026", "Amount", "Actual"): the nearest cell above the first Revenue or Expense heading
+const plColName = (rows, c) => {
+  const { labelCol } = plRead(rows), first = rows.findIndex(r => PL_IN.test(String(r[labelCol] ?? '').trim()) || PL_OUT.test(String(r[labelCol] ?? '').trim()));
+  for (let i = (first < 0 ? rows.length : first) - 1; i >= 0; i--) { const v = rows[i][c]; if (v instanceof Date) return fmt(iso(v)); if (v !== '' && v != null) return String(v).trim(); }
+  return `Column ${String.fromCharCode(65 + c)}`;
+};
+function plLines(rows, labelCol, amountCol) {
+  let kind = '', group = ''; const lines = [], totals = [], unplaced = [];
+  rows.forEach((r, ri) => {
+    const label = String(r[labelCol] ?? '').replace(/\s+/g, ' ').trim(), a = money$(r[amountCol]);
+    if (!label) return;
+    if (PL_TOTAL.test(label)) { if (!isNaN(a)) totals.push({ label, amount: a, kind: /revenue|income|receipt|funding/i.test(label) ? 'in' : /expens|cost|spend|expendit/i.test(label) ? 'out' : '' }); return; }
+    if (isNaN(a) || !String(r[amountCol] ?? '').toString().trim()) {
+      if (PL_IN.test(label)) { kind = 'in'; group = ''; } else if (PL_OUT.test(label)) { kind = 'out'; group = ''; } else if (kind) group = label;
+      return;
+    }
+    if (!a) return;
+    if (!kind) { unplaced.push(ri + 1); return; }
+    lines.push({ row: ri + 1, label, group, section: kind, signed: a, kind: a < 0 ? (kind === 'in' ? 'out' : 'in') : kind, amount: Math.round(Math.abs(a) * 100) / 100 });
+  });
+  return { lines, totals, unplaced };
+}
+function plImport(rows, label, sheet, amountCol) {
+  const { labelCol, amountCols } = plRead(rows);
+  const col = amountCol ?? amountCols[amountCols.length - 1];
+  const { lines, totals, unplaced } = plLines(rows, labelCol, col);
+  Object.assign(IMP, { pl: { rows, lines, label } });
+  // A section's total, counting a negative line in it (a refund under Income, say) as taking away from it
+  const sum = k => (lines.filter(l => l.section === k).reduce((a, l) => a + cents(l.signed), 0)) / 100;
+  // Compare with the file's own totals
+  const checks = totals.filter(t => t.kind).map(t => { const mine = sum(t.kind), same = cents(mine) === cents(Math.abs(t.amount));
+    return `<li class="${same ? 'okline' : 'warnline'}">${same ? '✓' : '⚠'} ${esc(t.label)}: ${cash(Math.abs(t.amount))} in your file${same ? ', and the lines add up to the same.' : `, but the lines under it add up to ${cash(mine)}. Check the lines below before importing.`}</li>`; });
+  const lastFY = moneyRange('lastfy').to;
+  open('Import a profit and loss summary', `<p class="note">From <b>${esc(label)}</b>. This file has totals for each category rather than a list of income and expenses with dates,
+    so each line becomes one entry with its total. Rows with “Total”, “Net” or “Profit” are used to check the sums and aren’t imported.</p>
+    ${IMP.sheets?.length > 1 ? `<label>Sheet<select id="map-sheet" data-change="impSheet">${opts(IMP.sheets.map(x => x.n), sheet)}</select></label>` : ''}
+    <div class="fields">
+      <label>Record the totals on<input type="date" id="pl-date" name="date" value="${esc(lastFY)}" required></label>
+      ${amountCols.length > 1 ? `<label>Amounts from the column<select id="pl-col" data-change="plCol">${opts(amountCols.map(c => [String(c), plColName(rows, c)]), String(col))}</select></label>` : ''}
+      <p class="note full">Use the last day of the period the file covers. The totals then show up in that year’s profit and loss in Hubkeeper.</p></div>
+    ${checks.length ? `<ul class="plchecks">${checks.join('')}</ul>` : ''}
+    ${unplaced.length ? `<p class="note">Rows ${unplaced.slice(0, 6).join(', ')} come before any Revenue or Expense heading, so they’re left out.</p>` : ''}
+    <div class="tablewrap"><table class="mini plprev"><thead><tr><th>Line</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
+      ${lines.map((l, i) => `<tr><td>${esc(l.label)}${l.group ? `<small class="mute">${esc(l.group)}</small>` : ''}</td>
+        <td><select name="k-${i}" id="pl-k-${i}" aria-label="Type of ${esc(l.label)}">${opts([['in', 'Income'], ['out', 'Expense'], ['skip', 'Leave out']], l.kind)}</select></td>
+        <td class="num">${cash(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="mute">No lines with amounts found.</td></tr>'}</tbody></table></div>
+    <p class="note">Each line goes into the category of the same name (a new category if you don’t have it yet), with the group heading in its notes.
+      <button type="button" class="linkbtn" data-act="impAsList">Import it as a list instead</button></p>`,
+  { ok: `Import ${lines.length} line${lines.length === 1 ? '' : 's'}`, cb: fd => {
+    const date = fd.get('date'); if (!date) { toast('Choose the date to record the totals on.'); return false; }
+    const have = new Set(S.money.map(e => `${e.date}|${e.kind}|${cents(e.amount)}|${plain(e.desc)}`));
+    const add = [], warn = [], changes = []; let dup = 0;
+    lines.forEach((l, i) => {
+      const kind = fd.get('k-' + i); if (kind === 'skip') return;
+      const category = moneyCats(kind).find(c => c.toLowerCase() === l.label.toLowerCase()) || l.label.slice(0, 80);
+      const e = { id: uid(), kind, date, amount: l.amount, category, desc: `${l.label} (total from ${label})`.slice(0, 300), party: '', ref: '', project: '',
+        notes: [l.group && `Under “${l.group}”`, `Imported from ${label}, row ${l.row}`].filter(Boolean).join('. ') };
+      const k = `${e.date}|${e.kind}|${cents(e.amount)}|${plain(e.desc)}`;
+      if (have.has(k)) { dup++; return; } have.add(k); add.push(e);
+      changes.push(`${KIND[kind]} ${cash(l.amount)} · ${category}`);
+    });
+    if (dup) warn.push(`${dup} line${dup === 1 ? ' was' : 's were'} already imported on that date, so ${dup === 1 ? 'it was' : 'they were'} skipped.`);
+    const newCats = [...new Set(add.map(e => e.category))].filter(c => !moneyCats('in').includes(c) && !moneyCats('out').includes(c));
+    if (newCats.length) warn.push(`New categories: ${newCats.slice(0, 10).join(', ')}${newCats.length > 10 ? '…' : ''}. Rename or tidy them up in Finance settings if you like.`);
+    IMP = null;
+    if (add.length) {
+      S.money = [...add, ...S.money].sort((a, b) => b.date.localeCompare(a.date));
+      S.ui.mperiod = 'all'; S.ui.mkind = 'all'; S.ui.mcat = ''; S.ui.mq = '';
+      save(() => db.saveMoneyMany(add, H()), `Imported ${add.length} line${add.length === 1 ? '' : 's'}`);
+    }
+    const inc = add.filter(e => e.kind === 'in'), exp = add.filter(e => e.kind === 'out');
+    setTimeout(() => { render(); open('Import finished', `<p class="big" style="font-size:28px">${inc.length} income and ${exp.length} expense line${exp.length === 1 ? '' : 's'} added</p>
+      ${add.length ? `<p class="note">Income ${cash(total(inc))}, expenses ${cash(total(exp))}, on ${fmt(date)}.</p>` : ''}
+      ${warn.length ? `<div><b style="color:var(--warn)">Check these (${warn.length})</b><ul class="reslist">${warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+      <div><b>What was added (${changes.length})</b><ul class="reslist">${changes.map(c => `<li>${esc(c)}</li>`).join('') || '<li class="mute">Nothing new.</li>'}</ul></div>`, { ok: '' }); }, 50);
+  } });
+}
 function importMap(rows, label, sheet) {
+  if (IMP.kind === 'money' && !IMP.asList && looksLikePL(rows)) return plImport(rows, label, sheet);
   const I = IMPORTERS[IMP.kind];
   // Find the heading row: the row in the first 10 that matches the most field names
   let hi = 0, best = -1;
@@ -2596,6 +2696,7 @@ const A = {
     <div class="checks">${Object.entries(MCOLS).map(([k, c]) => `<label><input type="checkbox" name="cols" value="${k}"${S.hub.memberCols.includes(k) ? ' checked' : ''}>${c.label}</label>`).join('')}</div>`,
     { ok: 'Save columns', cb: fd => { const keep = fd.getAll('cols'); S.hub.memberCols = [...S.hub.memberCols.filter(k => keep.includes(k)), ...keep.filter(k => !S.hub.memberCols.includes(k))]; saveHub({ memberCols: S.hub.memberCols }); } }),
   importStart: d => importStart(d.kind || 'members'),
+  impAsList: () => { IMP.asList = true; importMap(IMP.pl.rows, IMP.pl.label, $('#map-sheet')?.value); },
   impSample: () => importMap(IMPORTERS[IMP.kind].sample, 'sample spreadsheet'),
   taskForm: d => taskForm(d.p, d.t),
   signout: () => { db.sb.auth.signOut().finally(() => { location.hash = 'welcome'; boot(); }); },
@@ -2944,6 +3045,7 @@ const CHANGES = {
   },
   msortSel: t => { const [k, dir] = t.value.split(':'); setSort(k, dir); },
   upChosen: el => { const n = el.files.length; $('#up-chosen').textContent = n ? (n === 1 ? el.files[0].name : `${n} files chosen`) + ` · ${size([...el.files].reduce((a, f) => a + f.size, 0))}` : 'Up to 50 MB each'; },
+  plCol: el => plImport(IMP.pl.rows, IMP.pl.label, $('#map-sheet')?.value, +el.value),
   impSheet: el => { const x = IMP.sheets.find(s => s.n === el.value); importMap(x.rows, IMP.file, x.n); },
   notif: el => { S.notif[el.dataset.k] = el.checked; saveHub({ notif: S.notif }).then(() => toast('Notification setting saved')); },
   asHub: el => { S.ui.asHub = el.checked; render(); },

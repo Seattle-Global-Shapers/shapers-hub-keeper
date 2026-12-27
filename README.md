@@ -306,6 +306,10 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
   income/expense column, or minus signs and brackets for expenses) or separate money in and money out columns.
   Amounts like `$1,234.56`, `(45.00)` and `1.234,56` are understood, totals rows are left out, and rows already in
   Finances (same date, kind, amount and description) are skipped, so importing the same file twice adds nothing.
+- A **profit and loss summary** (Revenue and Expense headings, one line per category with its total, Total rows,
+  no dates) is recognised too. Each line becomes one entry on a date the hub picks (the end of the period),
+  in the category of the same name, with any group heading in its notes. The file's own Total rows are used to
+  check the lines add up; with several amount columns (say 2025 and 2026), the hub picks which one.
 
 ## Other languages
 
