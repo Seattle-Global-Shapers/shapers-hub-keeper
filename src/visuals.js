@@ -70,9 +70,12 @@ export function loadWorld() {
   return loading;
 }
 // dots: [{ lat, lon, label, me }]
+// A map pin whose point sits on the hub's location; its round head (and, for your hub, a pulse) is above it
+const PIN_R = 4.4, PIN_H = 11.5;
+const PIN = `M0 0C${-PIN_R * .55} ${-PIN_H * .45} ${-PIN_R} ${-PIN_H + PIN_R * .75} ${-PIN_R} ${-PIN_H}A${PIN_R} ${PIN_R} 0 1 1 ${PIN_R} ${-PIN_H}C${PIN_R} ${-PIN_H + PIN_R * .75} ${PIN_R * .55} ${-PIN_H * .45} 0 0Z`;
 export function worldMap(dots) {
   return `<svg class="worldmap" viewBox="0 0 ${W} ${H}" role="img" aria-label="Map of hubs on Hubkeeper">
     <path class="land" d="${land}"/>
-    ${dots.map(d => { const [x, y] = project(d.lat, d.lon); return `<g class="dot${d.me ? ' me' : ''}"><title>${d.label}</title><circle class="halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 6.5 : 5}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${d.me ? 3.2 : 2.7}"/></g>`; }).join('')}
+    ${[...dots].sort((a, b) => (a.me ? 1 : 0) - (b.me ? 1 : 0) || b.lat - a.lat).map(d => { const [x, y] = project(d.lat, d.lon); return `<g class="pin${d.me ? ' me' : ''}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})${d.me ? '' : ' scale(.82)'}"><title>${d.label}</title>${d.me ? `<circle class="halo" cy="${-PIN_H}" r="${PIN_R}"/>` : ''}<path d="${PIN}"/><circle class="eye" cy="${-PIN_H}" r="${PIN_R * .4}"/></g>`; }).join('')}
   </svg>`;
 }

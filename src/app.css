@@ -368,12 +368,12 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .brand .flag{display:inline-block;vertical-align:-1px;margin-left:4px;border-radius:2px;box-shadow:0 0 0 1px color-mix(in srgb,var(--side-ink) 20%,transparent)}
 .worldmap{display:block;width:100%;height:auto}
 .worldmap .land{fill:color-mix(in srgb,var(--accent) 14%,var(--card));stroke:none}
-.worldmap .dot circle{fill:var(--accent)}
-.worldmap .dot .halo{fill:color-mix(in srgb,var(--accent) 22%,transparent)}
-.worldmap .dot.me circle{fill:var(--ok)}
-.worldmap .dot.me .halo{fill:color-mix(in srgb,var(--ok) 25%,transparent);animation:pulse 2.4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
-@keyframes pulse{50%{transform:scale(1.5);opacity:.4}}
-@media(prefers-reduced-motion:reduce){.worldmap .dot.me .halo{animation:none}}
+.worldmap .pin path{fill:var(--accent);stroke:var(--card);stroke-width:.8;paint-order:stroke}
+.worldmap .pin .eye{fill:var(--card);stroke:none}.worldmap .pin .halo{stroke:none}
+.worldmap .pin.me path{fill:var(--ok)}
+.worldmap .pin .halo{fill:color-mix(in srgb,var(--ok) 35%,transparent);animation:pinpulse 2.4s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes pinpulse{0%{transform:scale(1);opacity:.9}70%,100%{transform:scale(2.4);opacity:0}}
+@media(prefers-reduced-motion:reduce){.worldmap .pin .halo{animation:none;opacity:0}}
 .mapwait{aspect-ratio:720/284;border-radius:8px;background:var(--pale)}
 .maptext{margin:8px 0 0;font-size:14px}
 .openmark{font-size:11px;font-weight:600;color:var(--accent);margin-left:2px}
@@ -562,3 +562,29 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
   .panel,.tile{break-inside:avoid;box-shadow:none}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+/* Project impact */
+.win{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.win .t{flex:1;min-width:0}
+.winmark{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 12%,var(--card));color:var(--accent);margin-top:2px}
+.winmark svg{width:16px;height:16px}
+.figs{margin:6px 0 2px;gap:6px}
+.fig{display:inline-block;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,var(--ok, #1a7f37) 12%,var(--card));color:var(--ink)}
+.impacttotals{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:10px;margin:4px 0 12px}
+.impacttotals>div{display:flex;flex-direction:column;padding:10px 12px;border-radius:10px;background:var(--pale)}
+.impacttotals b{font-size:22px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+.impacttotals span{font-size:13px;color:var(--mute)}
+.impacttotals.large b{font-size:28px}
+.impacttotals small{font-size:12px;margin:0;padding:0}
+.impactsplit{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px;margin-top:18px}
+.impactsplit h3{margin:0 0 4px}
+#main ul.plain .li .t{display:block;flex:1;min-width:0}#main ul.plain .li .t b{display:block}#main ul.plain .li .t small{color:var(--mute)}
+.figrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.8fr) auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
+.figrow>*{min-width:0;width:100%}.figrow>.icon{width:auto}
+.figrow select[name=fk]{grid-column:1}.figrow input[name=flabel],.figrow select[name=fcur]{grid-column:2}
+.figrow input[name=fn]{grid-column:3}.figrow .icon{grid-column:4}
+@media(max-width:560px){.figrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.figrow select[name=fk]{grid-column:1/-1}.figrow input[name=flabel],.figrow select[name=fcur]{grid-column:1}.figrow input[name=fn]{grid-column:2}.figrow .icon{grid-column:3}
+  .figrow:has([name=flabel][hidden]):has([name=fcur][hidden]) input[name=fn]{grid-column:1/3}}
+.figrow [hidden]{display:none!important}
+#figs:empty{display:none}
+#figs+.btn{margin-top:8px}
+@media print{.impactsplit{grid-template-columns:1fr 1fr}}

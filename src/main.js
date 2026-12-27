@@ -1,7 +1,7 @@
 // Hubkeeper: the app. Pages render from S, a copy of the hub's data loaded from Supabase (see db.js).
 // Each change updates S, re-renders straight away, and is saved to the database in the background.
 import * as db from './db.js';
-import COUNTRIES from './countries.js';
+import COUNTRIES, { countryCode } from './countries.js';
 import { brandMark } from './brand.js';
 import { flag, locate, weather, worldReady, loadWorld, worldMap } from './visuals.js';
 {
@@ -86,6 +86,7 @@ const ICONS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   cake: '<path d="M4 21h16v-8H4zM4 16c2 1.5 4 1.5 6 0s4-1.5 6 0 3 1 4 0M12 13V9M12 6.5a1 1 0 0 1 0-.1"/>',
   reports: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
 };
 const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k] || ''}</svg>`;
@@ -839,6 +840,75 @@ VIEWS.attendance = () => {
   : `<p class="empty">${all.length ? 'No events of this type on or before that date.' : 'No past events of this type yet.'}</p>`}`;
 };
 
+/* ---------- Project impact ----------
+   Each project keeps its "wins": what it achieved, with optional figures (people reached, money raised,
+   volunteer hours…). Hub leadership and the project's lead add them; Reports adds the figures up. */
+const MEASURES = {
+  people: { label: 'People reached', short: n => `${n === 1 ? 'person' : 'people'} reached` },
+  money: { label: 'Money raised', short: () => 'raised' },
+  volunteers: { label: 'Volunteers involved', short: n => n === 1 ? 'volunteer' : 'volunteers' },
+  hours: { label: 'Volunteer hours', short: n => `volunteer hour${n === 1 ? '' : 's'}` },
+  partners: { label: 'Partners or clients worked with', short: n => `partner${n === 1 ? '' : 's'} or client${n === 1 ? '' : 's'}` },
+  items: { label: 'Items donated or given out', short: n => `item${n === 1 ? '' : 's'} given out` },
+  custom: { label: 'Something else…', short: () => '' }
+};
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'CHF', 'JPY', 'CNY', 'INR', 'SGD', 'HKD', 'AED', 'SAR', 'EGP', 'MAD', 'NGN', 'GHS', 'KES', 'UGX', 'RWF', 'ZAR', 'BRL', 'MXN', 'COP', 'ARS', 'CLP', 'PEN', 'TRY', 'PKR', 'BDT', 'IDR', 'PHP', 'THB', 'VND', 'MYR', 'KRW', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON', 'UAH', 'ILS'];
+const CUR_BY_COUNTRY = { us: 'USD', gb: 'GBP', ca: 'CAD', au: 'AUD', nz: 'NZD', ch: 'CHF', jp: 'JPY', cn: 'CNY', in: 'INR', sg: 'SGD', hk: 'HKD', ae: 'AED', sa: 'SAR', eg: 'EGP', ma: 'MAD', ng: 'NGN', gh: 'GHS', ke: 'KES', ug: 'UGX', rw: 'RWF', za: 'ZAR', br: 'BRL', mx: 'MXN', co: 'COP', ar: 'ARS', cl: 'CLP', pe: 'PEN', tr: 'TRY', pk: 'PKR', bd: 'BDT', id: 'IDR', ph: 'PHP', th: 'THB', vn: 'VND', my: 'MYR', kr: 'KRW', se: 'SEK', no: 'NOK', dk: 'DKK', pl: 'PLN', cz: 'CZK', hu: 'HUF', ro: 'RON', ua: 'UAH', il: 'ILS',
+  at: 'EUR', be: 'EUR', cy: 'EUR', de: 'EUR', ee: 'EUR', es: 'EUR', fi: 'EUR', fr: 'EUR', gr: 'EUR', hr: 'EUR', ie: 'EUR', it: 'EUR', lt: 'EUR', lu: 'EUR', lv: 'EUR', mt: 'EUR', nl: 'EUR', pt: 'EUR', si: 'EUR', sk: 'EUR' };
+const homeCurrency = () => localStorage.getItem('hk.cur') || CUR_BY_COUNTRY[countryCode(S.hub.country)] || 'USD';
+const num = n => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const money = (n, cur) => { try { return Number(n).toLocaleString(undefined, { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }); } catch { return `${num(n)} ${cur}`; } };
+// "300 people reached", "$5,000 raised", "40 trees planted"
+const figText = f => f.k === 'money' ? `${money(f.n, f.cur)} raised` : f.k === 'custom' ? `${num(f.n)} ${f.label}` : `${num(f.n)} ${(MEASURES[f.k] || MEASURES.custom).short(f.n)}`;
+// What a figure adds up with: the same measure (and currency, or name for "something else")
+const figKey = f => f.k === 'money' ? 'money:' + f.cur : f.k === 'custom' ? 'custom:' + plain(f.label) : f.k;
+function sumFigures(wins) {
+  const t = new Map();
+  wins.forEach(w => w.figures.forEach(f => { const k = figKey(f), x = t.get(k) || { ...f, n: 0, wins: 0 }; x.n += +f.n; x.wins++; t.set(k, x); }));
+  const order = Object.keys(MEASURES);
+  return [...t.values()].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || b.n - a.n);
+}
+const figChips = list => list.length ? `<div class="chips figs">${list.map(f => `<span class="fig">${esc(figText(f))}</span>`).join('')}</div>` : '';
+function impactPanel(p, can) {
+  if (!S.impactReady) return '';
+  if (!p.wins) p.wins = []; // a project just added here
+  const totals = sumFigures(p.wins);
+  return `<section class="panel span2" id="impact" style="min-width:min(100%,300px)"><h2>Impact <small class="mute">${p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
+    ${totals.length ? `<div class="impacttotals">${totals.map(f => `<div><b>${f.k === 'money' ? esc(money(f.n, f.cur)) : esc(num(f.n))}</b><span>${esc(f.k === 'money' ? `raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].short(f.n))}</span></div>`).join('')}</div>` : ''}
+    ${p.wins.map(w => `<div class="win${S.ui.flash === w.id ? ' flash' : ''}" id="win-${w.id}"><span class="winmark">${svg('star')}</span>
+      <${can ? `button class="t taskbtn" data-act="winForm" data-p="${p.id}" data-w="${w.id}"` : 'div class="t taskbtn"'}><b>${esc(w.title)}</b>${w.details ? `<span class="tdet">${esc(w.details)}</span>` : ''}${figChips(w.figures)}<small class="mute">${fmt(w.date)}</small></${can ? 'button' : 'div'}>
+      ${can ? `<button class="icon" data-act="delWin" data-p="${p.id}" data-w="${w.id}" aria-label="Delete win ${esc(w.title)}">${svg('trash')}</button>` : ''}</div>`).join('')
+      || `<p class="mute">${can ? 'No wins yet. Add what this project achieved: people reached, money raised, partners worked with, or anything else worth celebrating.' : 'No wins added yet.'}</p>`}
+    ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="winForm" data-p="${p.id}">${svg('plus')}Add a win</button><span class="note">Wins and their figures add up on the Reports page.</span></div>` : ''}</section>`;
+}
+const figRow = (f = { k: 'people', n: '' }) => `<div class="figrow">
+  <select name="fk" aria-label="What was measured" data-change="figKind">${opts(Object.entries(MEASURES).map(([k, m]) => [k, m.label]), f.k)}</select>
+  <input name="flabel" aria-label="What it is, e.g. trees planted" placeholder="e.g. trees planted" maxlength="40" value="${esc(f.label || '')}"${f.k === 'custom' ? '' : ' hidden'}>
+  <select name="fcur" aria-label="Currency"${f.k === 'money' ? '' : ' hidden'}>${opts([...new Set([f.cur || homeCurrency(), ...CURRENCIES])], f.cur || homeCurrency())}</select>
+  <input name="fn" type="number" min="0" step="any" inputmode="decimal" aria-label="How many" placeholder="How many" value="${esc(f.n)}">
+  <button type="button" class="icon" data-act="figRemove" aria-label="Remove this figure">${svg('x')}</button></div>`;
+function winForm(pid, wid) {
+  const p = proj(pid); p.wins ||= []; const w = p.wins.find(x => x.id === wid) || { date: today(), title: '', details: '', figures: [] };
+  open(wid ? 'Edit win' : 'Add a win', `<label>What happened<input name="title" maxlength="200" value="${esc(w.title)}" required placeholder="e.g. Delivered 300 food boxes to three shelters"></label>
+    <label>Date<input name="date" type="date" value="${esc(w.date)}" max="${addDays(today(), 366)}" required style="max-width:220px"></label>
+    <label>Details (optional)<textarea name="details" maxlength="3000" placeholder="Who it helped, who you worked with, links to photos or press…">${esc(w.details || '')}</textarea></label>
+    <div><div class="pickhead"><b>Figures</b> <span class="mute">optional: numbers that add up on the Reports page</span></div>
+      <div id="figs">${w.figures.map(figRow).join('')}</div>
+      <button type="button" class="btn ghost sm" data-act="figAdd">${svg('plus')}Add a figure</button></div>`,
+    { ok: wid ? 'Save win' : 'Add win', cb: fd => {
+      const ks = fd.getAll('fk'), ls = fd.getAll('flabel'), cs = fd.getAll('fcur'), ns = fd.getAll('fn');
+      const figures = ks.map((k, i) => ({ k, n: ns[i] === '' ? NaN : +ns[i], ...(k === 'money' ? { cur: cs[i] } : {}), ...(k === 'custom' ? { label: ls[i].trim() } : {}) }))
+        .filter(f => isFinite(f.n) && f.n >= 0 && (f.k !== 'custom' || f.label));
+      const m = figures.find(f => f.k === 'money'); if (m) localStorage.setItem('hk.cur', m.cur);
+      const d = { title: fd.get('title').trim(), date: fd.get('date'), details: fd.get('details').trim(), figures };
+      let win = p.wins.find(x => x.id === wid);
+      if (win) Object.assign(win, d); else { win = { id: uid(), ...d }; p.wins.push(win); }
+      p.wins.sort((a, b) => b.date.localeCompare(a.date));
+      save(() => db.saveWin(win, p.id, H()), wid ? 'Win saved' : 'Win added');
+    } });
+  if (!wid) $('#figs').insertAdjacentHTML('beforeend', figRow());
+}
+
 /* ---------- Reports ----------
    How the hub is doing over a period: events held, attendance trends, most and least active members,
    members joining and leaving, projects started and completed. Everything is worked out in the browser
@@ -867,6 +937,7 @@ function reportData(r) {
     joined: S.members.filter(m => inRange(m.joined, r)), left: S.members.filter(m => inRange(m.alumniSince, r)),
     done: done.sort((a, b) => b.date.localeCompare(a.date)),
     started: S.projects.filter(p => inRange(p.history[0]?.date, r)),
+    wins: S.projects.flatMap(p => (p.wins || []).filter(w => inRange(w.date, r)).map(w => ({ ...w, p }))).sort((a, b) => b.date.localeCompare(a.date)),
     noRecord: S.members.filter(m => m.status !== 'Alumni' && !people.some(x => x.m.id === m.id)).length
   };
 }
@@ -920,10 +991,31 @@ VIEWS.reports = () => {
     <section class="panel"><h2>Least active</h2><p class="note">Lowest attendance rate: a good list for a friendly check-in.</p>
       ${low.length ? `<ul class="plain">${low.map(memberRow).join('')}</ul>` : `<p class="mute">${top.length ? 'Not enough members to compare yet.' : 'No attendance taken in this period.'}</p>`}
       ${D.noRecord ? `<p class="note">${D.noRecord} current member${D.noRecord === 1 ? ' has' : 's have'} no attendance counted in this period.</p>` : ''}</section>
+    ${S.impactReady ? impactReport(D, r) : ''}
     <section class="panel wide"><h2>Projects completed</h2>
       ${D.done.length ? `<ul class="plain">${D.done.map(({ p, date }) => `<li class="li"><a href="#project-${p.id}" class="t" style="color:inherit;text-decoration:none"><b>${esc(p.name)}</b><small>Completed ${fmt(date)}${p.lead ? ` · led by ${esc(name(p.lead))}` : ''} · ${p.team.length} on the team${p.tasks.length ? ` · ${p.tasks.filter(t => t.done).length} of ${p.tasks.length} tasks done` : ''}</small></a></li>`).join('')}</ul>` : '<p class="mute">No projects completed in this period.</p>'}</section>
   </div>`;
 };
+function impactReport(D, r) {
+  const totals = sumFigures(D.wins), projects = [...new Set(D.wins.map(w => w.p))];
+  const head = `<h2>Impact</h2><p class="note">${D.wins.length ? `${D.wins.length} win${D.wins.length === 1 ? '' : 's'} across ${projects.length} project${projects.length === 1 ? '' : 's'}, from the Impact section of each project.` : 'Wins added in the Impact section of each project show here, with their figures added up.'}</p>`;
+  if (!D.wins.length) return `<section class="panel wide" id="impactreport">${head}<p class="mute">No wins in this period yet. Open a project and choose <b>Add a win</b>.</p></section>`;
+  const keys = totals.map(figKey), sel = keys.includes(S.ui.rmeasure) ? S.ui.rmeasure : keys[0], cur = totals.find(f => figKey(f) === sel);
+  const asc = [...D.wins].reverse(), ms = months(r, asc);
+  const per = ms.map(m => ({ m, n: D.wins.filter(w => w.date.startsWith(m)).flatMap(w => w.figures).filter(f => figKey(f) === sel).reduce((a, f) => a + +f.n, 0) }));
+  const label = f => f.k === 'money' ? `Money raised (${f.cur})` : f.k === 'custom' ? f.label[0].toUpperCase() + f.label.slice(1) : MEASURES[f.k].label;
+  const val = (f, n) => f.k === 'money' ? money(n, f.cur) : num(n);
+  const top = Math.max(...per.map(x => x.n)), nice = top ? (() => { const e = 10 ** Math.floor(Math.log10(top)), c = [1, 2, 2.5, 5, 10].find(c => c * e >= top); return c * e; })() : 1;
+  return `<section class="panel wide" id="impactreport">${head}
+    <div class="impacttotals large">${totals.map(f => `<div><b>${esc(val(f, f.n))}</b><span>${esc(f.k === 'money' ? `raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].short(f.n))}</span><small class="mute">from ${f.wins} win${f.wins === 1 ? '' : 's'}</small></div>`).join('') || '<p class="mute">No figures added to these wins.</p>'}</div>
+    ${cur ? `<div class="impactchart"><div class="bar" style="margin:16px 0 0"><h3 style="margin:0">By month</h3><span class="grow"></span>${totals.length > 1 ? `<select class="noprint" aria-label="Figure to chart" data-input="rmeasure">${opts(totals.map(f => [figKey(f), label(f)]), sel)}</select>` : `<span class="mute">${esc(label(cur))}</span>`}</div>
+      ${bars(per.map(x => ({ v: x.n, label: parse(x.m + '-01').toLocaleDateString(undefined, { month: 'short' }), tip: `${parse(x.m + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}: ${val(cur, x.n)}` })), nice, `${label(cur)} each month`)}</div>` : ''}
+    <div class="impactsplit">
+      <div><h3>By project</h3><ul class="plain">${projects.map(p => { const ws = D.wins.filter(w => w.p === p); return `<li class="li"><a href="#project-${p.id}" class="t" style="color:inherit;text-decoration:none"><b>${esc(p.name)}</b><small>${ws.length} win${ws.length === 1 ? '' : 's'}</small>${figChips(sumFigures(ws))}</a></li>`; }).join('')}</ul></div>
+      <div><h3>Latest wins</h3><ul class="plain">${D.wins.slice(0, 8).map(w => `<li class="li"><a href="#project-${w.p.id}" class="t" data-act="openWin" data-p="${w.p.id}" data-w="${w.id}" style="color:inherit;text-decoration:none"><b>${esc(w.title)}</b><small>${fmt(w.date)} · ${esc(w.p.name)}</small>${figChips(w.figures)}</a></li>`).join('')}</ul>
+        ${D.wins.length > 8 ? `<p class="note">${D.wins.length - 8} more in the download.</p>` : ''}</div>
+    </div></section>`;
+}
 async function exportReport() {
   try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
   const k = S.ui.rperiod, r = reportRange(k), D = reportData(r), X = window.XLSX, wb = X.utils.book_new();
@@ -938,6 +1030,8 @@ async function exportReport() {
     { Measure: 'Projects started', Value: D.started.length }, { Measure: 'Projects completed', Value: D.done.length }]);
   add('Member attendance', D.rank.map(x => ({ Member: x.m.name, Status: x.m.status, Attended: x.p, Counted: x.n, Rate: x.pct + '%' })));
   add('Events', D.evs.map(e => ({ Date: e.date, Event: e.title, Type: e.type, 'Attendance taken': e.att ? 'Yes' : 'No', Attendance: e.att ? eventRate(e) + '%' : '' })));
+  add('Impact totals', sumFigures(D.wins).map(f => ({ Figure: f.k === 'money' ? `Money raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].label, Total: f.n, 'From wins': f.wins })));
+  add('Wins', D.wins.map(w => ({ Date: w.date, Project: w.p.name, Win: w.title, Figures: w.figures.map(figText).join('; '), Details: w.details })));
   add('Projects completed', D.done.map(({ p, date }) => ({ Project: p.name, Completed: date, Lead: p.lead ? name(p.lead) : '', Team: p.team.length, 'Tasks done': `${p.tasks.filter(t => t.done).length} of ${p.tasks.length}` })));
   X.writeFile(wb, `${S.hub.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Hub'} - Hub report - ${k === 'all' ? 'all time' : r.from + ' to ' + r.to}.xlsx`);
   toast('Report downloaded');
@@ -975,6 +1069,7 @@ VIEWS.project = id => {
         <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
         ${can ? `<button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button>` : ''}</div>`).join('') || '<p class="mute">No tasks yet.</p>'}
       ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div>` : ''}</section>
+    ${impactPanel(p, can)}
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
       <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => S.lead ? `<span class="chipm">${av(m)}${esc(name(m))}</span>` : `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
     <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
@@ -1099,7 +1194,7 @@ VIEWS.account = () => {
 };
 
 // Recently deleted: anything deleted in the last 30 days, with everything that went with it
-const TRASH_KINDS = { member: 'Member', project: 'Project', task: 'Task', event: 'Event', folder: 'Folder', file: 'File' };
+const TRASH_KINDS = { member: 'Member', project: 'Project', task: 'Task', event: 'Event', folder: 'Folder', file: 'File', win: 'Project win' };
 function trashPanel() {
   if (S.trash === undefined) { S.trash = 'loading'; db.loadTrash().then(t => { S.trash = t; render(); }); }
   if (S.trash?.error) return `<section class="panel" id="recently-deleted"><h2>Recently deleted</h2>
@@ -1557,6 +1652,8 @@ function searchItems(q) {
       .map(p => ({ icon: 'projects', title: p.name, sub: `Project · ${p.status}${p.lead ? ' · led by ' + name(p.lead) : ''}`, go: () => goto('project-' + p.id) }))],
     ['Tasks', by(S.projects.flatMap(p => p.tasks.filter(t => hit(t.title, t.details)).map(t => ({ t, p }))), x => x.t.title)
       .map(({ t, p }) => ({ icon: 'check', title: t.title, sub: `${t.done ? 'Done · ' : ''}Task in ${p.name}${t.due ? ' · due ' + fmt(t.due) : ''}`, go: () => { S.ui.flash = t.id; goto('project-' + p.id); } }))],
+    ['Wins', S.projects.flatMap(p => (p.wins || []).filter(w => hit(w.title, w.details, ...w.figures.map(f => f.label))).map(w => ({ w, p })))
+      .map(({ w, p }) => ({ icon: 'star', title: w.title, sub: `Win in ${p.name} · ${fmt(w.date)}`, go: () => { S.ui.flash = w.id; goto('project-' + p.id); } }))],
     ['Events', sorted().filter(e => hit(e.title, e.type, e.location, e.notes)).reverse()
       .map(e => ({ icon: 'calendar', title: e.title, sub: `${fmt(e.date)}${e.start ? ' · ' + e.start : ''} · ${e.type}`, go: () => viewEvent(e.id) }))],
     ['Files', S.folders.flatMap(f => f.files.filter(x => hit(x.name, f.name)).map(x => ({ x, f })))
@@ -1882,7 +1979,8 @@ function hubSheets() {
     Team: p.team.map(name).join(', '), 'Open tasks': p.tasks.filter(t => !t.done).length, 'Done tasks': p.tasks.filter(t => t.done).length, Description: p.desc || '' }));
   const tasks = S.projects.flatMap(p => p.tasks.map(t => ({ Project: p.name, Task: t.title, 'Assigned to': t.owners.map(name).join(', ') || 'Everyone (general task)',
     Due: t.due || '', Done: YESNO(t.done), Details: t.details || '' })));
-  return { Members: members, Attendance: attendance, Events: events, Projects: projects, Tasks: tasks };
+  const wins = S.projects.flatMap(p => (p.wins || []).map(w => ({ Date: w.date, Project: p.name, Win: w.title, Figures: w.figures.map(figText).join('; '), Details: w.details || '' }))).sort((a, b) => b.Date.localeCompare(a.Date));
+  return { Members: members, Attendance: attendance, Events: events, Projects: projects, Tasks: tasks, ...(S.impactReady ? { Wins: wins } : {}) };
 }
 async function exportHub(first) {
   try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
@@ -2071,6 +2169,10 @@ const A = {
     S.projects = S.projects.filter(p => p.id !== d.id); S.events.forEach(e => { if (e.project === d.id) e.project = ''; });
     location.hash = 'projects';
   }),
+  winForm: d => winForm(d.p, d.w),
+  delWin: d => { const p = proj(d.p); p.wins = p.wins.filter(w => w.id !== d.w); render(); save(() => db.deleteWin(d.w), 'Win deleted'); },
+  figAdd: () => { $('#figs').insertAdjacentHTML('beforeend', figRow({ k: 'people', n: '' })); $('#figs .figrow:last-child select').focus(); },
+  figRemove: (d, e) => e.target.closest('.figrow').remove(),
   delTask: d => { const p = proj(d.p); p.tasks = p.tasks.filter(t => t.id !== d.t); render(); save(() => db.deleteTask(d.t), 'Task deleted'); },
   eventForm: d => {
     if (!S.auth) return;
@@ -2285,6 +2387,7 @@ const A = {
   },
   coverRemove: () => { S.hub.cover = ''; render(); saveHub({ cover: '' }).then(() => toast('Cover photo removed')); },
   printReport: () => window.print(),
+  openWin: d => { S.ui.flash = d.w; goto('project-' + d.p); },
   exportReport: () => exportReport(),
   mode: () => { localStorage.setItem('hk.mode', isDark() ? 'light' : 'dark'); applyMode(); render(); },
   preset: d => { S.hub.theme = { ...THEMES[+d.i] }; saveHub({ theme: S.hub.theme }); applyTheme(); render(); toast(`${THEMES[+d.i].name} theme applied`); },
@@ -2356,6 +2459,7 @@ const CHANGES = {
   asHub: el => { S.ui.asHub = el.checked; render(); },
   memberStatus: el => { const m = mem(el.dataset.id); m.status = el.value; saveMembers([m]); render(); toast(`Status changed to ${el.value}`); },
   projStatus: el => { const p = proj(el.dataset.id); if (p.status !== el.value) { p.history.push({ date: today(), from: p.status, to: el.value }); p.status = el.value; save(() => db.setProjectStatus(p.id, p.status)); render(); toast(`Status changed to ${el.value}`); } },
+  figKind: el => { const r = el.closest('.figrow'); r.querySelector('[name=flabel]').hidden = el.value !== 'custom'; r.querySelector('[name=fcur]').hidden = el.value !== 'money'; if (el.value === 'custom') r.querySelector('[name=flabel]').focus(); },
   task: el => { const t = proj(el.dataset.p).tasks.find(x => x.id === el.dataset.t); t.done = el.checked; save(() => db.saveTask(t, el.dataset.p, H())); render(); }
 };
 

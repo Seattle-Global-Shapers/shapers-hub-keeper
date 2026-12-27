@@ -59,13 +59,14 @@ const memberIn = (m, hubId) => ({
 export async function loadHub(hub, opts = {}) {
   const id = hub.id;
   const q = t => sb.from(t).select('*').eq('hub_id', id);
-  const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory, evFiles, assignees] = await Promise.all([
+  const [members, projects, team, history, tasks, events, people, evHubs, folders, files, directory, evFiles, assignees, wins] = await Promise.all([
     opts.lead ? sb.rpc('lead_people').then(r => ({ ...r, data: (r.data || []).map(m => ({ role: 'Member', phone: '', location: '', focus: '', notes: '', birthday: null, joined: null, toplink: false, alumni_since: null, auto_alumni: false, ...m })) })) : q('members').order('name'), q('projects').order('created_at'), q('project_team'), q('project_history').order('id'),
     q('tasks').order('created_at'), q('events'), q('event_people'), q('event_hubs'),
     q('folders').order('position').order('created_at'), q('files').order('created_at', { ascending: false }),
     sb.rpc('hub_directory'),
     q('event_files').then(r => r.error ? { data: [], error: null } : r), // until the database has event files
-    q('task_assignees').order('created_at').then(r => r.error ? { data: null, error: null } : r) // null until the database has it
+    q('task_assignees').order('created_at').then(r => r.error ? { data: null, error: null } : r), // null until the database has it
+    q('project_wins').order('date', { ascending: false }).order('created_at', { ascending: false }).then(r => r.error ? { data: null, error: null } : r) // null until the database has impact
   ].map(p => p.then(must)));
   // Who a task is assigned to: none (a general task), one or several
   const owners = t => assignees ? assignees.filter(a => a.task_id === t.id).map(a => a.member_id) : (t.owner_id ? [t.owner_id] : []);
@@ -79,6 +80,7 @@ export async function loadHub(hub, opts = {}) {
       id: p.id, name: p.name, status: p.status, lead: str(p.lead_id), due: str(p.due), desc: p.description,
       team: team.filter(t => t.project_id === p.id).map(t => t.member_id),
       tasks: tasks.filter(t => t.project_id === p.id).map(t => ({ id: t.id, title: t.title, details: t.details, owners: owners(t), due: str(t.due), done: t.done })),
+      wins: (wins || []).filter(w => w.project_id === p.id).map(w => ({ id: w.id, date: w.date, title: w.title, details: w.details, figures: w.figures || [] })),
       history: history.filter(h => h.project_id === p.id).map(h => ({ date: h.changed_on, ...(h.from_status ? { from: h.from_status } : {}), to: h.to_status }))
     })),
     events: events.map(e => {
@@ -94,6 +96,7 @@ export async function loadHub(hub, opts = {}) {
         hresp: Object.fromEntries(hs.map(x => [x.guest_hub_id, x.response]))
       };
     }),
+    impactReady: wins !== null,
     folders: folderList(folders, files),
     hubDirectory: dir,
     convs: await loadConversations(id, dir)
@@ -164,6 +167,11 @@ export async function saveTask(t, projectId, hubId) {
   if (t.owners.length) must(await sb.from('task_assignees').upsert(t.owners.map(m => ({ task_id: t.id, member_id: m, hub_id: hubId })), { onConflict: 'task_id,member_id', ignoreDuplicates: true }));
 }
 export const deleteTask = id => trashDelete('task', [id], 'tasks');
+// Project impact: a win, with optional figures (people reached, money raised…)
+export const saveWin = (w, projectId, hubId) => sb.from('project_wins').upsert({
+  id: w.id, hub_id: hubId, project_id: projectId, date: w.date, title: w.title, details: str(w.details), figures: w.figures
+}).then(must);
+export const deleteWin = id => trashDelete('win', [id], 'project_wins');
 
 export async function saveEvent(e, hubId) {
   must(await sb.from('events').upsert({

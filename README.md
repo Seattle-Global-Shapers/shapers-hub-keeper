@@ -273,6 +273,16 @@ same stretch a year earlier. Charts show attendance at each monthly meeting and 
 ranked by attendance rate, counted the same way as the Attendance page. Everything is worked out in the browser from the hub's own data, so
 nothing new is stored. **Print or save as PDF** gives a clean page for handovers and annual reviews; **Download** gives a spreadsheet.
 
+## Project impact
+
+Each project has an **Impact** section for its wins: what happened, when, and optional figures (people reached, money raised with its
+currency, volunteers, volunteer hours, partners or clients, items given out, or anything else with its own name). Hub leadership adds
+them on any project; a project lead adds them on the projects they lead (while the project is active). Figures of the same kind add up
+(the same currency for money, the same name for "something else", ignoring capitals). The Reports page has an Impact section with the
+totals for the period, a monthly chart of any figure, totals by project and the latest wins; both spreadsheet downloads include the wins.
+Deleted wins go to Recently deleted like everything else, and come back with their project. Needs the SQL file
+`supabase/migrations/20270103000000_project_impact.sql`.
+
 ## Error alerts
 
 When something breaks for someone, Hubkeeper records it: crashes in the page, changes that couldn't
