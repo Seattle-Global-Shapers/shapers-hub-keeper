@@ -54,7 +54,7 @@ const THEMES = [
   { name: 'Daylight', side: '#eef1f7', accent: '#1240e0' },
   { name: 'Sakura', side: '#fbe9ef', accent: '#c2185b' }
 ];
-const NAV = [['home', 'Home'], ['members', 'Members'], ['attendance', 'Attendance'], ['reports', 'Reports'], ['projects', 'Projects'], ['calendar', 'Calendar'], ['documents', 'Documents'], ['messages', 'Messages'], ['account', 'Account']];
+const NAV = [['home', 'Home'], ['members', 'Members'], ['attendance', 'Attendance'], ['reports', 'Reports'], ['projects', 'Projects'], ['calendar', 'Calendar'], ['documents', 'Documents'], ['money', 'Finances'], ['messages', 'Messages'], ['account', 'Account']];
 const ICONS = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   members: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 0 1 0 6M21 20c0-2.6-1.6-4.8-4-5.6"/>',
@@ -87,6 +87,10 @@ const ICONS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   cake: '<path d="M4 21h16v-8H4zM4 16c2 1.5 4 1.5 6 0s4-1.5 6 0 3 1 4 0M12 13V9M12 6.5a1 1 0 0 1 0-.1"/>',
   reports: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+  money: '<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 7.5 15.5 4v2M15.5 13h.01"/><path d="M16.5 10H20v6h-3.5a3 3 0 0 1 0-6z"/>',
+  receipt: '<path d="M6 3h12v18l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3L6 21zM9 8h6M9 12h6M9 16h3"/>',
+  clip: '<path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
 };
@@ -102,7 +106,7 @@ const fresh = () => ({
   phase: 'loading', auth: false, admin: false, email: '', provider: '', declined: false, lead: null,
   hub: blankHub(), notif: { added: true, assigned: true, reminder: true },
   members: [], events: [], projects: [], folders: [], convs: [], hubDirectory: [], pending: [], approvedCount: 0,
-  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', rperiod: 'year', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
+  ui: { route: '', q: '', status: 'All', toplink: 'All', atype: 'All', aupto: '', rperiod: 'year', mperiod: 'fy', mfrom: '', mto: '', mkind: 'all', mcat: '', mq: '', folder: 'all', conv: '', cal: '', edit: false, drag: '' }
 });
 const H = () => S.hub.id;
 /* Project leads see only these pages, and change only their own projects, meetings and folders */
@@ -379,13 +383,256 @@ function side() {
   ${S.admin ? `<a href="#admin" class="${r === 'admin' ? 'on' : ''}">${svg('admin')}<span>Global admin</span>${S.pending.length ? `<i>${S.pending.length}</i>` : ''}</a>` : ''}
   <button class="navbtn" data-act="signout">${svg('out')}<span>Sign out</span></button>`;
 }
-const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', reports: 'Reports', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', messages: 'Messages', account: 'Account', admin: 'Global admin' };
+const TITLES = { home: 'Home', members: 'Members', member: 'Member profile', attendance: 'Attendance', reports: 'Reports', projects: 'Projects', project: 'Project', calendar: 'Calendar', documents: 'Documents', money: 'Finances', messages: 'Messages', account: 'Account', admin: 'Global admin' };
 // The conversation on screen is read: done before drawing, so the menu's count is already right
 function markOpenRead() {
   if (S.ui.route !== 'messages' || document.visibilityState !== 'visible') return;
   const c = S.convs.find(x => x.id === S.ui.conv) || S.convs[0];
   if (c?.unread) { c.unread = 0; if (H()) db.markRead(c.id, H()).catch(console.error); }
 }
+/* ---------- Finances ----------
+   Bookkeeping for the hub: income and expenses, a profit and loss statement for any period, and a
+   spreadsheet to send to a fiscal sponsor or use for a tax return. Only the hub's own account sees it:
+   project leads don't get the page, and the database doesn't let them (or global admins) read it. */
+const MONEY_CATS = {
+  in: ['Donations', 'Grants', 'Sponsorships', 'Fundraising events', 'Ticket sales', 'Membership fees', 'Interest', 'Other income'],
+  out: ['Events and venues', 'Food and drinks', 'Website and software', 'Fiscal sponsor fees', 'Bank and payment fees', 'Printing and supplies',
+    'Marketing', 'Travel', 'Gifts and awards', 'Project costs', 'Other expenses']
+};
+const KIND = { in: 'Income', out: 'Expense' };
+const MONTHS = [...Array(12)].map((_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'long' }));
+const moneySet = () => ({ currency: S.moneySet?.currency || homeCurrency(), yearStart: S.moneySet?.yearStart || 1,
+  opening: S.moneySet?.opening ?? null, openingDate: S.moneySet?.openingDate || '', categories: S.moneySet?.categories || null });
+// The hub's categories for income or expenses, plus any still used by an entry
+function moneyCats(kind) {
+  const own = moneySet().categories?.[kind];
+  return [...new Set([...(own?.length ? own : MONEY_CATS[kind]), ...(S.money || []).filter(e => e.kind === kind).map(e => e.category)])];
+}
+// Amounts always show cents (or whatever the currency uses), so columns line up
+const cash = (n, sign = false) => { const c = moneySet().currency;
+  let t; try { t = Math.abs(n).toLocaleString(undefined, { style: 'currency', currency: c }); } catch { t = `${Math.abs(n).toFixed(2)} ${c}`; }
+  return n < 0 ? '−' + t : sign && n > 0 ? '+' + t : t; };
+const cents = n => Math.round(n * 100); // add up in cents, so 0.1 + 0.2 is 0.30
+const total = list => list.reduce((a, e) => a + cents(e.amount), 0) / 100;
+
+// Periods follow the hub's financial year
+const MPERIODS = () => {
+  const cal = moneySet().yearStart === 1;
+  return [['fy', cal ? 'This year' : 'This financial year'], ['lastfy', cal ? 'Last year' : 'Last financial year'], ['q', 'This quarter'], ['lastq', 'Last quarter'],
+    ['m', 'This month'], ['lastm', 'Last month'], ['all', 'All time'], ['custom', 'Choose dates…']];
+};
+function moneyRange(k) {
+  const ys = moneySet().yearStart, t = today(), y = +t.slice(0, 4), m = +t.slice(5, 7);
+  const d = (yy, mm, dd = 1) => iso(new Date(yy, mm - 1, dd));
+  const end = (yy, mm) => d(yy, mm + 1, 0); // the last day of a month
+  const fyY = m >= ys ? y : y - 1; // the year this financial year started in
+  const fyLabel = yy => ys === 1 ? String(yy) : `${MONTHS[ys - 1].slice(0, 3)} ${yy} – ${MONTHS[(ys + 10) % 12].slice(0, 3)} ${yy + 1}`;
+  if (k === 'fy' || k === 'lastfy') { const s = k === 'fy' ? fyY : fyY - 1; return { from: d(s, ys), to: d(s + 1, ys, 0), label: ys === 1 ? '' : fyLabel(s) }; }
+  if (k === 'q' || k === 'lastq') {
+    let qs = ys + 3 * Math.floor(((m - ys + 12) % 12) / 3), qy = y; // the month this financial quarter starts
+    if (qs > 12) qs -= 12; if (qs > m) qy--;
+    if (k === 'lastq') { qs -= 3; if (qs < 1) { qs += 12; qy--; } }
+    return { from: d(qy, qs), to: d(qy, qs + 3, 0) };
+  }
+  if (k === 'm') return { from: d(y, m), to: end(y, m) };
+  if (k === 'lastm') return { from: d(y, m - 1), to: d(y, m, 0) };
+  if (k === 'custom') { const f = S.ui.mfrom || d(fyY, ys), to = S.ui.mto || t; return f <= to ? { from: f, to } : { from: to, to: f }; }
+  const ds = (S.money || []).map(e => e.date).sort();
+  return { from: ds[0] || t, to: ds.length && ds[ds.length - 1] > t ? ds[ds.length - 1] : t, all: true };
+}
+const periodText = r => r.all ? 'All time' : `${fmt(r.from)} to ${fmt(r.to)}`;
+function moneyData(r) {
+  const list = S.money.filter(e => e.date >= r.from && e.date <= r.to);
+  const inc = list.filter(e => e.kind === 'in'), exp = list.filter(e => e.kind === 'out');
+  const byCat = l => [...l.reduce((m, e) => m.set(e.category, (m.get(e.category) || 0) + cents(e.amount)), new Map())].map(([c, v]) => [c, v / 100]).sort((a, b) => b[1] - a[1]);
+  const st = moneySet();
+  // The bank balance at the end of the period, from the opening balance onwards
+  const balance = st.opening === null || !st.openingDate || r.to < st.openingDate ? null
+    : (cents(st.opening) + S.money.filter(e => e.date >= st.openingDate && e.date <= r.to).reduce((a, e) => a + (e.kind === 'in' ? 1 : -1) * cents(e.amount), 0)) / 100;
+  // Month by month (most recent 24 at most)
+  const ms = []; for (let c = r.from.slice(0, 7), last = [r.to, today()].sort()[0].slice(0, 7); c <= last && ms.length < 400; c = iso(new Date(+c.slice(0, 4), +c.slice(5, 7), 1)).slice(0, 7)) ms.push(c);
+  const months = ms.map(mo => { const l = list.filter(e => e.date.startsWith(mo)); const i = total(l.filter(e => e.kind === 'in')), o = total(l.filter(e => e.kind === 'out')); return { mo, i, o, net: (cents(i) - cents(o)) / 100 }; });
+  const ti = total(inc), to = total(exp);
+  return { list, inc, exp, ti, to, net: (cents(ti) - cents(to)) / 100, incCats: byCat(inc), expCats: byCat(exp), balance, months };
+}
+
+function moneyView() {
+  if (S.money === null) return `<section class="panel"><h2>Finances</h2><p>Finances need a database update before they can be used.</p>
+    <p class="note">In Supabase, open the SQL editor and run <code>supabase/migrations/20270105000000_finances.sql</code>, then reload this page.</p></section>`;
+  const k = S.ui.mperiod, r = moneyRange(k), D = moneyData(r), st = moneySet(), label = MPERIODS().find(x => x[0] === k)[1];
+  const nolist = !S.money.length;
+  const plRows = (cats, t, kind) => `${cats.map(([c, v]) => `<tr><td>${esc(c)}</td><td class="num">${cash(v)}</td><td class="num mute">${t ? Math.round(v / t * 100) + '%' : ''}</td></tr>`).join('')
+    || `<tr><td colspan="3" class="mute">No ${kind} in this period.</td></tr>`}`;
+  return `<div class="bar noprint">
+    <select aria-label="Period" id="mperiod" data-input="mperiod">${opts(MPERIODS(), k)}</select>
+    ${k === 'custom' ? `<input type="date" aria-label="From" id="mfrom" value="${esc(r.from)}" data-change="mrange"><span class="mute">to</span><input type="date" aria-label="To" id="mto" value="${esc(r.to)}" data-change="mrange">` : ''}
+    <span class="grow"></span>
+    <button class="btn" data-act="moneyForm" data-kind="in">${svg('plus')}Add income</button>
+    <button class="btn" data-act="moneyForm" data-kind="out">${svg('plus')}Add expense</button>
+    <button class="btn ghost" data-act="exportMoney" ${nolist ? 'disabled' : ''}>${svg('download')}Download</button>
+    <button class="btn ghost" data-act="printReport" ${nolist ? 'disabled' : ''} title="Print, or save as a PDF from the print window">${svg('documents')}Print</button>
+    <button class="icon" data-act="moneySettings" aria-label="Finance settings" title="Settings: currency, financial year, opening balance, categories">${svg('gear')}</button></div>
+  <div class="printhead"><b>${esc(S.hub.name)}</b> · Profit and loss · ${esc(label)}${r.label ? ' ' + esc(r.label) : ''} (${esc(periodText(r))}) · Amounts in ${esc(st.currency)} · Made with Hubkeeper on ${fmt(today())}</div>
+  ${nolist ? `<section class="panel moneyintro"><h2>Keep your hub’s books here</h2>
+    <p>Record money coming in (donations, grants, sponsorships) and going out (events, food, website, fiscal sponsor fees). Attach a photo or PDF of each receipt.
+    Hubkeeper adds it all up into a profit and loss statement for any period, ready to download for your fiscal sponsor or tax return.</p>
+    <p class="note">Only your hub’s main login sees Finances. Project leads don’t, and neither do Hubkeeper’s administrators.
+    ${S.moneySet ? '' : `Amounts are in ${esc(st.currency)}; you can change that in <button class="linkbtn" data-act="moneySettings">settings</button>, along with when your financial year starts.`}</p></section>` : ''}
+  <p class="note noprint" style="margin:-6px 0 14px">${esc(periodText(r))}${r.label ? ` (financial year ${esc(r.label)})` : ''}. Amounts in ${esc(st.currency)}.</p>
+  <div class="tiles">
+    <div class="tile"><span>Income</span><b class="pos">${cash(D.ti)}</b><small class="mute">${D.inc.length} entr${D.inc.length === 1 ? 'y' : 'ies'}</small></div>
+    <div class="tile"><span>Expenses</span><b>${cash(D.to)}</b><small class="mute">${D.exp.length} entr${D.exp.length === 1 ? 'y' : 'ies'}</small></div>
+    <div class="tile"><span>${D.net < 0 ? 'Deficit' : 'Surplus'}</span><b class="${D.net < 0 ? 'neg' : 'pos'}">${cash(D.net)}</b><small class="mute">income minus expenses</small></div>
+    <div class="tile"><span>Bank balance</span>${D.balance === null ? `<b>—</b><small class="mute noprint">${st.opening === null ? `<button class="linkbtn" data-act="moneySettings">Add an opening balance</button> to see it` : `starts ${fmt(st.openingDate)}`}</small>`
+      : `<b class="${D.balance < 0 ? 'neg' : ''}">${cash(D.balance)}</b><small class="mute">on ${fmt(r.to < today() ? r.to : today())}</small>`}</div>
+  </div>
+  <div class="rgrid">
+    <section class="panel" id="pl"><h2>Profit and loss</h2><p class="note">${esc(periodText(r))}</p>
+      <table class="pl"><thead><tr><th>Income</th><th class="num">Amount</th><th class="num"><span class="sr">Share</span></th></tr></thead><tbody>${plRows(D.incCats, D.ti, 'income')}</tbody>
+        <tbody><tr class="sum"><td>Total income</td><td class="num">${cash(D.ti)}</td><td></td></tr></tbody>
+        <thead><tr><th>Expenses</th><th></th><th></th></tr></thead><tbody>${plRows(D.expCats, D.to, 'expenses')}</tbody>
+        <tbody><tr class="sum"><td>Total expenses</td><td class="num">${cash(D.to)}</td><td></td></tr>
+        <tr class="net"><td>${D.net < 0 ? 'Deficit' : 'Surplus'} (income minus expenses)</td><td class="num ${D.net < 0 ? 'neg' : ''}">${cash(D.net)}</td><td></td></tr></tbody></table></section>
+    <section class="panel" id="bymonth"><h2>Month by month</h2><p class="note">Months with something recorded${D.months.filter(x => x.i || x.o).length > 24 ? ' (the most recent 24; the download has them all)' : ''}.</p>
+      <div class="tablewrap"><table class="mmonths"><thead><tr><th>Month</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Difference</th></tr></thead>
+      <tbody>${D.months.filter(x => x.i || x.o).slice(-24).reverse().map(x => `<tr><td>${fmt(x.mo + '-01', { month: 'short', year: 'numeric' })}</td><td class="num">${x.i ? cash(x.i) : '<span class="mute">–</span>'}</td><td class="num">${x.o ? cash(x.o) : '<span class="mute">–</span>'}</td><td class="num ${x.net < 0 ? 'neg' : ''}">${cash(x.net, true)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">Nothing recorded in this period.</td></tr>'}</tbody></table></div></section>
+  </div>
+  ${moneyList(D)}`;
+};
+
+function moneyList(D) {
+  const kf = S.ui.mkind, cf = S.ui.mcat, q = plain(S.ui.mq || '');
+  let list = D.list.filter(e => (kf === 'all' || (kf === 'noreceipt' ? e.kind === 'out' && !e.receipt?.ok : e.kind === kf)) && (!cf || e.category === cf)
+    && (!q || plain([e.desc, e.party, e.category, e.ref, e.notes, proj(e.project)?.name].join(' ')).includes(q)));
+  const noRec = D.exp.filter(e => !e.receipt?.ok).length;
+  const shown = list.slice(0, 300);
+  const cats = [...new Set(D.list.map(e => e.category))].sort();
+  return `<section class="panel" id="moneylist"><h2>Income and expenses <small class="mute">${list.length} in this period</small></h2>
+    <div class="bar noprint" style="margin:8px 0 10px">
+      <select aria-label="Show" id="mkind" data-input="mkind">${opts([['all', 'Everything'], ['in', 'Income'], ['out', 'Expenses'], ['noreceipt', `Expenses without a receipt (${noRec})`]], kf)}</select>
+      <select aria-label="Category" id="mcat" data-input="mcat">${opts([['', 'All categories'], ...cats.map(c => [c, c])], cats.includes(cf) ? cf : '')}</select>
+      <input type="search" id="mq" placeholder="Search" aria-label="Search income and expenses" value="${esc(S.ui.mq || '')}" data-input="mq"></div>
+    ${list.length ? `<div class="tablewrap"><table class="stack mtable"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Project</th><th><span class="sr">Receipt</span></th><th class="num">Amount</th></tr></thead><tbody>
+      ${shown.map(e => `<tr id="money-${e.id}"${S.ui.flash === e.id ? ' class="flash"' : ''}><td class="nowrap">${fmt(e.date)}</td>
+        <td><button class="linkbtn" data-act="moneyForm" data-id="${e.id}">${esc(e.desc)}</button>${e.party || e.ref ? `<small class="mute">${esc([e.party, e.ref && '#' + e.ref.replace(/^#/, '')].filter(Boolean).join(' · '))}</small>` : ''}</td>
+        <td>${esc(e.category)}</td><td>${e.project ? esc(proj(e.project)?.name || '') : ''}</td>
+        <td class="rcpt">${e.receipt?.ok ? `<button class="icon" data-act="openReceipt" data-id="${e.id}" aria-label="Open the receipt for ${esc(e.desc)}" title="Receipt: ${esc(e.receipt.name)}">${svg('receipt')}</button>`
+          : e.kind === 'out' ? `<button class="icon faint" data-act="pickReceipt" data-id="${e.id}" aria-label="Attach a receipt to ${esc(e.desc)}" title="No receipt yet: attach one">${svg('clip')}</button>` : ''}</td>
+        <td class="num ${e.kind === 'in' ? 'pos' : ''}">${cash(e.kind === 'in' ? e.amount : -e.amount)}</td></tr>`).join('')}
+      </tbody>${kf !== 'all' || cf || q ? `<tfoot><tr><td colspan="5">Total shown</td><td class="num">${cash((cents(total(list.filter(e => e.kind === 'in'))) - cents(total(list.filter(e => e.kind === 'out')))) / 100, true)}</td></tr></tfoot>` : ''}</table></div>
+      ${list.length > shown.length ? `<p class="note">Showing the first ${shown.length}. Narrow it down with the filters, or download them all.</p>` : ''}`
+    : `<p class="mute">${S.money.length ? 'Nothing matches in this period.' : 'Nothing recorded yet.'}</p>`}</section>`;
+}
+
+function moneyForm(d) {
+  const e = S.money.find(x => x.id === d.id) || { kind: d.kind || 'out', date: today(), amount: '', category: '', desc: '', party: '', ref: '', project: '', notes: '', receipt: null };
+  const catOpts = kind => opts([...moneyCats(kind).map(c => [c, c]), ['__new', 'New category…']], e.category || moneyCats(kind)[0]);
+  open(e.id ? `Edit ${KIND[e.kind].toLowerCase()}` : `Add ${KIND[e.kind].toLowerCase()}`, `<div class="fields">
+    <fieldset class="full kindpick"><legend class="sr">Type</legend>${['in', 'out'].map(k => `<label class="kchip${e.kind === k ? ' on' : ''}"><input type="radio" name="kind" value="${k}"${e.kind === k ? ' checked' : ''} data-change="moneyKind">${k === 'in' ? 'Income (money in)' : 'Expense (money out)'}</label>`).join('')}</fieldset>
+    <label>Date<input type="date" id="mf-date" name="date" value="${esc(e.date)}" required></label>
+    <label>Amount (${esc(moneySet().currency)})<input id="mf-amount" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" max="999999999999" value="${e.amount === '' ? '' : e.amount.toFixed(2)}" required placeholder="0.00"></label>
+    <label class="full">Description<input id="mf-desc" name="desc" value="${esc(e.desc)}" maxlength="300" required placeholder="${e.kind === 'in' ? 'e.g. Donation from the spring fundraiser' : 'e.g. Pizza for the March monthly meeting'}"></label>
+    <label>Category<select id="mf-cat" name="category" data-change="moneyCat">${catOpts(e.kind)}</select></label>
+    <label id="mf-newcat" hidden>New category<input name="newcat" maxlength="80" placeholder="e.g. Volunteer thank-yous"></label>
+    <label><span id="mf-partyl">${e.kind === 'in' ? 'Received from' : 'Paid to'}</span><input id="mf-party" name="party" value="${esc(e.party)}" maxlength="200"></label>
+    <label>Reference<input id="mf-ref" name="ref" value="${esc(e.ref)}" maxlength="100" placeholder="Invoice, cheque or transfer number"></label>
+    <label>Project<select id="mf-proj" name="project">${opts([['', 'None'], ...S.projects.map(p => [p.id, p.name])], e.project)}</select></label>
+    <div class="full rcptfield"><span class="lbl">Receipt</span>${e.receipt?.ok ? `<span class="rcptnow">${svg('receipt')}<button type="button" class="linkbtn" data-act="openReceipt" data-id="${e.id}">${esc(e.receipt.name)}</button>
+      <small class="mute">${size(e.receipt.size)}</small><button type="button" class="btn ghost sm" data-act="removeReceipt" data-id="${e.id}">Remove</button></span>
+      <label class="sm mute">Replace it<input type="file" name="receipt" accept="image/*,application/pdf"></label>`
+      : `<input type="file" name="receipt" id="mf-receipt" accept="image/*,application/pdf" aria-label="Receipt"><small class="mute">A photo or PDF, up to 50 MB.</small>`}</div>
+    <label class="full">Notes<textarea id="mf-notes" name="notes" maxlength="3000">${esc(e.notes)}</textarea></label></div>`,
+  { ok: e.id ? 'Save' : `Add ${KIND[e.kind].toLowerCase()}`,
+    left: e.id ? `<button type="button" class="btn ghost danger" data-act="delMoney" data-id="${e.id}">${svg('trash')}Delete</button>` : '',
+    cb: fd => {
+      const kind = fd.get('kind'), amount = Math.round(parseFloat(String(fd.get('amount')).replace(',', '.')) * 100) / 100;
+      if (!(amount > 0)) { toast('Enter an amount above zero.'); return false; }
+      let category = fd.get('category');
+      if (category === '__new') { category = String(fd.get('newcat') || '').trim(); if (!category) { toast('Name the new category.'); return false; } }
+      const row = { id: e.id || uid(), kind, date: fd.get('date'), amount, category, desc: String(fd.get('desc')).trim(), party: String(fd.get('party') || '').trim(),
+        ref: String(fd.get('ref') || '').trim(), project: fd.get('project') || '', notes: String(fd.get('notes') || '').trim() };
+      const file = fd.get('receipt'), hasFile = file && file.size;
+      if (file && file.name && !file.size) { toast(`“${file.name}” is empty.`); return false; }
+      if (hasFile && file.size > MAX_UPLOAD) { toast(`“${file.name}” is over 50 MB.`); return false; }
+      save(async () => {
+        const saved = await db.saveMoney(row, H());
+        const i = S.money.findIndex(x => x.id === saved.id); if (i >= 0) S.money[i] = saved; else S.money.unshift(saved);
+        S.money.sort((a, b) => b.date.localeCompare(a.date));
+        render();
+        if (hasFile) await attachReceipt(saved, file);
+      }, e.id ? 'Saved' : `${KIND[kind]} added`);
+    } });
+}
+async function attachReceipt(entry, file) {
+  try {
+    toast(`Uploading ${file.name}…`);
+    const { url } = await db.files('receiptUpload', { entryId: entry.id, name: file.name, size: file.size, type: file.type });
+    entry.receipt = { name: file.name, size: file.size, ok: false };
+    await putFile(url, file, pct => toast(`Uploading ${file.name} · ${pct}%`));
+    await db.files('receiptDone', { entryId: entry.id });
+    entry.receipt.ok = true;
+    toast(`Receipt attached: ${file.name}`);
+  } catch (err) { toast(`The entry is saved, but the receipt didn’t upload (${err.message}). Attach it again from the list.`); }
+  if (!dlg.open) render();
+}
+function moneySettings() {
+  const st = moneySet(), cats = k => moneySet().categories?.[k]?.length ? moneySet().categories[k] : MONEY_CATS[k];
+  open('Finance settings', `<div class="fields">
+    <label>Currency<select name="currency" id="ms-cur">${opts(CURRENCIES.includes(st.currency) ? CURRENCIES : [st.currency, ...CURRENCIES], st.currency)}</select></label>
+    <label>Financial year starts in<select name="yearStart" id="ms-ys">${opts(MONTHS.map((m, i) => [String(i + 1), m]), String(st.yearStart))}</select></label>
+    <p class="note full">Use the same financial year as your fiscal sponsor or tax agency. Changing the currency doesn’t convert amounts already recorded.</p>
+    <label>Opening bank balance<input name="opening" id="ms-open" type="number" step="0.01" inputmode="decimal" value="${st.opening === null ? '' : st.opening.toFixed(2)}" placeholder="Optional"></label>
+    <label>On<input name="openingDate" id="ms-odate" type="date" value="${esc(st.openingDate)}"></label>
+    <p class="note full">What was in the hub’s account on that day. With it, Finances shows your bank balance: the opening balance plus income, minus expenses, from that day on.</p>
+    <label class="full">Income categories<textarea name="catin" id="ms-catin" rows="6">${esc(cats('in').join('\n'))}</textarea></label>
+    <label class="full">Expense categories<textarea name="catout" id="ms-catout" rows="8">${esc(cats('out').join('\n'))}</textarea></label>
+    <p class="note full">One per line. Renaming or removing a category here doesn’t change entries already in it.</p></div>`,
+  { ok: 'Save', cb: fd => {
+    const list = k => [...new Set(String(fd.get(k) || '').split('\n').map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 60);
+    const ob = String(fd.get('opening') || '').trim(), next = { currency: fd.get('currency'), yearStart: +fd.get('yearStart'),
+      opening: ob === '' ? null : Math.round(parseFloat(ob.replace(',', '.')) * 100) / 100, openingDate: fd.get('openingDate') || '', categories: { in: list('catin'), out: list('catout') } };
+    if (next.opening !== null && isNaN(next.opening)) { toast('The opening balance should be a number.'); return false; }
+    if (next.opening !== null && !next.openingDate) { toast('Add the date of the opening balance.'); return false; }
+    S.moneySet = next;
+    save(async () => { await db.saveMoneySettings(next, H()); render(); }, 'Finance settings saved');
+  } });
+}
+function moneySheets(r) {
+  const D = moneyData(r), c = moneySet().currency, amt = `Amount (${c})`;
+  const pl = [{ Line: 'Income', [amt]: '' }, ...D.incCats.map(([k, v]) => ({ Line: '   ' + k, [amt]: v })), { Line: 'Total income', [amt]: D.ti }, { Line: '', [amt]: '' },
+    { Line: 'Expenses', [amt]: '' }, ...D.expCats.map(([k, v]) => ({ Line: '   ' + k, [amt]: v })), { Line: 'Total expenses', [amt]: D.to }, { Line: '', [amt]: '' },
+    { Line: D.net < 0 ? 'Deficit (income minus expenses)' : 'Surplus (income minus expenses)', [amt]: D.net },
+    ...(D.balance === null ? [] : [{ Line: `Bank balance on ${r.to}`, [amt]: D.balance }])];
+  const tx = [...D.list].sort((a, b) => a.date.localeCompare(b.date)).map(e => ({ Date: e.date, Type: KIND[e.kind], Category: e.category, Description: e.desc,
+    'Received from / paid to': e.party, Reference: e.ref, Project: proj(e.project)?.name || '', [`Income (${c})`]: e.kind === 'in' ? e.amount : '',
+    [`Expense (${c})`]: e.kind === 'out' ? e.amount : '', Receipt: e.receipt?.ok ? e.receipt.name : '', Notes: e.notes }));
+  const months = D.months.map(x => ({ Month: x.mo, [`Income (${c})`]: x.i, [`Expenses (${c})`]: x.o, [`Difference (${c})`]: x.net }));
+  return { 'Profit and loss': pl, Transactions: tx, 'By month': months };
+}
+async function exportMoney() {
+  try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
+  const k = S.ui.mperiod, r = moneyRange(k), X = window.XLSX, wb = X.utils.book_new(), sheets = moneySheets(r);
+  const head = [[`${S.hub.name}: Profit and loss`], [periodText(r) + (r.label && !r.all ? ` (${r.label})` : '')], [`Amounts in ${moneySet().currency}. Made with Hubkeeper on ${today()}.`], []];
+  for (const [n, rows] of Object.entries(sheets)) {
+    const ws = n === 'Profit and loss' ? X.utils.aoa_to_sheet(head) : X.utils.json_to_sheet(rows.length ? rows : [{ [n]: 'Nothing in this period' }]);
+    if (n === 'Profit and loss') X.utils.sheet_add_json(ws, rows, { origin: head.length });
+    const keys = Object.keys(rows[0] || { [n]: '' });
+    ws['!cols'] = keys.map(key => ({ wch: Math.min(48, Math.max(key.length, ...rows.map(x => String(x[key] ?? '').length)) + 2) }));
+    // Amounts as numbers with two decimals, so the spreadsheet can add them up
+    for (const cell of Object.keys(ws)) if (cell[0] !== '!' && typeof ws[cell].v === 'number') ws[cell].z = '#,##0.00';
+    if (n === 'Transactions' && rows.length) ws['!autofilter'] = { ref: ws['!ref'] };
+    X.utils.book_append_sheet(wb, ws, n);
+  }
+  X.writeFile(wb, `${S.hub.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Hub'} - Finances - ${r.all ? 'all time' : r.from + ' to ' + r.to}.xlsx`);
+  toast('Finances downloaded');
+}
+function pickReceipt(id) {
+  const entry = S.money.find(x => x.id === id); if (!entry) return;
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*,application/pdf';
+  inp.onchange = () => { const f = inp.files[0]; if (!f) return; if (!f.size) return toast(`“${f.name}” is empty.`); if (f.size > MAX_UPLOAD) return toast(`“${f.name}” is over 50 MB.`); attachReceipt(entry, f); };
+  inp.click();
+}
+
 /* ---------- Hubs by country and language (global admin) ----------
    Where approved hubs are, and the main languages of their countries, to choose which languages to
    translate Hubkeeper into. A hub counts once for each main language of its country. */
@@ -519,7 +766,7 @@ function render() {
   if (S.ui.pulse) { const p = S.ui.pulse, el = Date.now() < p.until && $('#main').querySelector(p.sel);
     if (!el || Date.now() >= p.until) { if (Date.now() >= p.until) S.ui.pulse = ''; }
     else { el.classList.add('pulse'); el.style.animationDelay = `${(p.start - Date.now()) / 1000}s`; if (!p.shown) { p.shown = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } } }
-  if (S.ui.flash) { const el = document.getElementById(`file-${S.ui.flash}`) || document.getElementById(`task-${S.ui.flash}`); S.ui.flash = '';
+  if (S.ui.flash) { const el = document.getElementById(`file-${S.ui.flash}`) || document.getElementById(`task-${S.ui.flash}`) || document.getElementById(`money-${S.ui.flash}`); S.ui.flash = '';
     if (el) { el.scrollIntoView({ block: 'center' }); setTimeout(() => el.classList.remove('flash'), 2600); } }
   if (!S.auth && $('[data-gsi]')) mountGoogle(); // sign in, register and the lead sign-up page
 }
@@ -553,7 +800,7 @@ function open(title, body, { ok = 'Save', danger = false, cb = null, left = '' }
   dform.innerHTML = `<h2>${title}</h2>${body}<div class="dlgacts">${left ? `<span class="left">${left}</span>` : ''}<button type="button" class="btn ghost" data-close>${ok ? 'Cancel' : 'Close'}</button>${ok ? `<button class="btn${danger ? ' danger' : ''}" value="ok">${ok}</button>` : ''}</div>`;
   onOk = cb;
   dlg.showModal();
-  const first = dform.querySelector('input:not([type=checkbox]),select,textarea'); if (first) first.focus();
+  const first = dform.querySelector('input:not([type=checkbox]):not([type=radio]),select,textarea'); if (first) first.focus();
   if ($('.hubtz')) hubTimes();
   keepNames(dform);
 }
@@ -569,10 +816,11 @@ dform.addEventListener('click', e => { if (e.target.closest('[data-close]')) dlg
    Agreeing is recorded on the account (its user details): when signing up with email, straight away;
    with Google, from the register or lead page, at the first sign-in. Accounts that haven't agreed to
    this version yet (made before the terms existed, or after they change) see a bar asking them to. */
-const TERMS_VERSION = '2026-12-27';
+const TERMS_VERSION = '2026-12-27b'; // b: Finances added
 const termsAgreed = () => ({ terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() });
 function noteTermsAgreed() { if (['register', 'lead'].includes(S.ui.route.split('-')[0])) localStorage.setItem('hk.terms', TERMS_VERSION); }
 async function checkTerms(user) {
+  S.termsUpdated = !!user.user_metadata?.terms_version; // agreed to an earlier version
   if (user.user_metadata?.terms_version === TERMS_VERSION) return false;
   if (localStorage.getItem('hk.terms') === TERMS_VERSION) {
     localStorage.removeItem('hk.terms');
@@ -583,7 +831,8 @@ async function checkTerms(user) {
 // At the top of the page (not floating), so it never covers buttons such as Undo
 function termsBar() {
   if (!S.needTerms || !['in', 'pending', 'leadoff'].includes(S.phase)) return '';
-  return `<div id="termsbar" role="region" aria-label="Terms of use"><span>Hubkeeper now has <a href="/terms.html" target="_blank">Terms of use</a>. Please read them, along with the updated <a href="/privacy.html" target="_blank">Privacy policy</a>, and agree to keep using Hubkeeper.</span>
+  return `<div id="termsbar" role="region" aria-label="Terms of use"><span>${S.termsUpdated ? `The <a href="/terms.html" target="_blank">Terms of use</a> and <a href="/privacy.html" target="_blank">Privacy policy</a> have been updated for the new Finances page. Please read the changes and agree to keep using Hubkeeper.`
+    : `Hubkeeper now has <a href="/terms.html" target="_blank">Terms of use</a>. Please read them, along with the updated <a href="/privacy.html" target="_blank">Privacy policy</a>, and agree to keep using Hubkeeper.`}</span>
     <button type="button" class="btn sm" data-act="agreeTerms">I agree</button></div>`;
 }
 
@@ -1305,7 +1554,7 @@ VIEWS.account = () => {
 };
 
 // Recently deleted: anything deleted in the last 30 days, with everything that went with it
-const TRASH_KINDS = { member: 'Member', project: 'Project', task: 'Task', event: 'Event', folder: 'Folder', file: 'File', win: 'Project win' };
+const TRASH_KINDS = { member: 'Member', project: 'Project', task: 'Task', event: 'Event', folder: 'Folder', file: 'File', win: 'Project win', money: 'Income or expense' };
 function trashPanel() {
   if (S.trash === undefined) { S.trash = 'loading'; db.loadTrash().then(t => { S.trash = t; render(); }); }
   if (S.trash?.error) return `<section class="panel" id="recently-deleted"><h2>Recently deleted</h2>
@@ -1358,6 +1607,7 @@ const TABLE_NAMES = { hubs: ['hub’s details', 'hub’s details'], members: ['m
   event_files: ['event attachment', 'event attachments'], conversations: ['conversation', 'conversations'], conversation_reads: ['read marker', 'read markers'], messages: ['message', 'messages'] };
 const tableCount = (t, n) => t === 'hubs' ? 'the hub’s details' : `${n} ${(TABLE_NAMES[t] || [t, t])[n === 1 ? 0 : 1]}`;
 
+VIEWS.money = moneyView;
 VIEWS.admin = () => `<div class="cols">
   <section class="panel" style="grid-column:1/-1"><h2>Hubs waiting for approval</h2>
     ${S.pending.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Hub</th><th>Location</th><th>Hub email</th><th>Requested</th><th><span class="mute">Decision</span></th></tr></thead><tbody>
@@ -1766,6 +2016,8 @@ function searchItems(q) {
       .map(({ t, p }) => ({ icon: 'check', title: t.title, sub: `${t.done ? 'Done · ' : ''}Task in ${p.name}${t.due ? ' · due ' + fmt(t.due) : ''}`, go: () => { S.ui.flash = t.id; goto('project-' + p.id); } }))],
     ['Wins', S.projects.flatMap(p => (p.wins || []).filter(w => hit(w.title, w.details, ...w.figures.map(f => f.label))).map(w => ({ w, p })))
       .map(({ w, p }) => ({ icon: 'star', title: w.title, sub: `Win in ${p.name} · ${fmt(w.date)}`, go: () => { S.ui.flash = w.id; goto('project-' + p.id); } }))],
+    ['Finances', (S.money || []).filter(e => hit(e.desc, e.party, e.category, e.ref, e.notes))
+      .map(e => ({ icon: 'money', title: e.desc, sub: `${KIND[e.kind]} · ${cash(e.kind === 'in' ? e.amount : -e.amount)} · ${e.category} · ${fmt(e.date)}`, go: () => { S.ui.mperiod = 'all'; S.ui.mkind = 'all'; S.ui.mcat = ''; S.ui.mq = ''; S.ui.flash = e.id; goto('money'); } }))],
     ['Events', sorted().filter(e => hit(e.title, e.type, e.location, e.notes)).reverse()
       .map(e => ({ icon: 'calendar', title: e.title, sub: `${fmt(e.date)}${e.start ? ' · ' + e.start : ''} · ${e.type}`, go: () => viewEvent(e.id) }))],
     ['Files', S.folders.flatMap(f => f.files.filter(x => hit(x.name, f.name)).map(x => ({ x, f })))
@@ -1783,12 +2035,11 @@ function searchResults() {
   if (gActive >= gList.length) gActive = gList.length - 1;
   let i = 0;
   box.innerHTML = groups.length ? groups.map(([g, l, n]) => `<div class="gsgroup"><b>${g}${n > l.length ? ` <small class="mute">${l.length} of ${n}</small>` : ''}</b>${l.map(x => { const k = i++;
-  keepNames(box);
       return `<button type="button" role="option" id="gres-${k}" class="gsitem${k === gActive ? ' on' : ''}" aria-selected="${k === gActive}" data-act="searchPick" data-i="${k}" tabindex="-1">
         ${x.av ? `<span class="av">${esc(ini(x.av))}</span>` : `<span class="gsicon">${svg(x.icon)}</span>`}<span class="grow"><span class="gst">${esc(x.title)}</span><small class="mute">${esc(x.sub)}</small></span></button>`; }).join('')}</div>`).join('')
     + (groups.some(([, l, n]) => n > l.length) ? '<p class="note gsmore">Type more to narrow it down.</p>' : '')
     : `<p class="gsnone">Nothing matches “${esc(q)}”.</p>`;
-  box.hidden = false; $('#gq').setAttribute('aria-expanded', 'true');
+  box.hidden = false; $('#gq').setAttribute('aria-expanded', 'true'); keepNames(box);
   if (gList.length) $('#gq').setAttribute('aria-activedescendant', 'gres-' + gActive); else $('#gq').removeAttribute('aria-activedescendant');
   $('#gres-' + gActive)?.scrollIntoView({ block: 'nearest' });
 }
@@ -2093,7 +2344,8 @@ function hubSheets() {
   const tasks = S.projects.flatMap(p => p.tasks.map(t => ({ Project: p.name, Task: t.title, 'Assigned to': t.owners.map(name).join(', ') || 'Everyone (general task)',
     Due: t.due || '', Done: YESNO(t.done), Details: t.details || '' })));
   const wins = S.projects.flatMap(p => (p.wins || []).map(w => ({ Date: w.date, Project: p.name, Win: w.title, Figures: w.figures.map(figText).join('; '), Details: w.details || '' }))).sort((a, b) => b.Date.localeCompare(a.Date));
-  return { Members: members, Attendance: attendance, Events: events, Projects: projects, Tasks: tasks, ...(S.impactReady ? { Wins: wins } : {}) };
+  const finances = S.money ? moneySheets(moneyRange('all')).Transactions : null;
+  return { Members: members, Attendance: attendance, Events: events, Projects: projects, Tasks: tasks, ...(S.impactReady ? { Wins: wins } : {}), ...(finances ? { Finances: finances } : {}) };
 }
 async function exportHub(first) {
   try { await loadScript(XLSX_URL); } catch { return toast('The spreadsheet tool couldn’t load. Check your connection and try again.'); }
@@ -2501,6 +2753,24 @@ const A = {
   coverRemove: () => { S.hub.cover = ''; render(); saveHub({ cover: '' }).then(() => toast('Cover photo removed')); },
   printReport: () => window.print(),
   exportWorld: () => exportWorld(),
+  moneyForm: d => moneyForm(d),
+  moneySettings: () => moneySettings(),
+  exportMoney: () => exportMoney(),
+  pickReceipt: d => pickReceipt(d.id),
+  openReceipt: d => {
+    const tab = window.open('', '_blank');
+    db.files('receiptOpen', { entryId: d.id }).then(r => { if (tab) tab.location.href = r.url; else location.href = r.url; }).catch(err => { tab?.close(); toast(err.message); });
+  },
+  removeReceipt: d => {
+    const e = S.money.find(x => x.id === d.id);
+    if (!confirm(`Remove the receipt “${e.receipt.name}” from this entry? The file is deleted.`)) return;
+    db.files('receiptRemove', { entryId: d.id }).then(() => { e.receipt = null; dlg.close(); render(); toast('Receipt removed'); }).catch(err => toast(err.message));
+  },
+  delMoney: d => {
+    const e = S.money.find(x => x.id === d.id); dlg.close();
+    S.money = S.money.filter(x => x !== e); render();
+    save(() => db.deleteMoney(e.id), `Deleted “${e.desc}”`);
+  },
   hideTrTip: () => { localStorage.setItem('hk.trtip', '1'); $('#trtip')?.remove(); },
   openWin: d => { S.ui.flash = d.w; goto('project-' + d.p); },
   exportReport: () => exportReport(),
@@ -2560,6 +2830,17 @@ const FORMS = {
 };
 
 const CHANGES = {
+  mrange: () => { S.ui.mfrom = $('#mfrom').value; S.ui.mto = $('#mto').value; render(); },
+  moneyKind: el => {
+    const k = el.value, cur = $('#mf-cat').value;
+    dform.querySelectorAll('.kchip').forEach(c => c.classList.toggle('on', c.contains(el)));
+    $('#mf-cat').innerHTML = opts([...moneyCats(k).map(c => [c, c]), ['__new', 'New category…']], moneyCats(k).includes(cur) ? cur : moneyCats(k)[0]);
+    $('#mf-newcat').hidden = true;
+    $('#mf-partyl').textContent = k === 'in' ? 'Received from' : 'Paid to';
+    const h = dform.querySelector('h2'); if (h) h.textContent = h.textContent.replace(/income|expense/i, k === 'in' ? 'income' : 'expense');
+    const ok = dform.querySelector('.dlgacts button[value=ok], .dlgacts .btn:not(.ghost)'); if (ok && /^Add /.test(ok.textContent)) ok.textContent = k === 'in' ? 'Add income' : 'Add expense';
+  },
+  moneyCat: el => { const n = $('#mf-newcat'); n.hidden = el.value !== '__new'; if (!n.hidden) n.querySelector('input').focus(); },
   attUpto: t => { S.ui.aupto = t.value; render(); },
   efRepeat: () => repeatPreview(),
   efUpload: t => {
@@ -2753,8 +3034,10 @@ async function checkVersion() {
    what went wrong, the page, the app version and the browser are sent: never what anyone typed.
    Being offline isn't a bug, and neither are browser extensions. */
 const reportedNow = new Set();
+// Database errors can quote the row they refused ("Failing row contains (…)"): leave what people typed out of reports
+const noValues = t => t.replace(/Failing row contains .*$/gm, 'Failing row contains (values left out).').replace(/Key \(([^)]*)\)=\([^)]*\)/g, 'Key ($1)=(…)');
 function reportProblem(message, detail = '') {
-  message = String(message || '').replace(/^Uncaught (\w*Error: )?/, '').trim(); detail = String(detail || '');
+  message = noValues(String(message || '').replace(/^Uncaught (\w*Error: )?/, '').trim()); detail = noValues(String(detail || ''));
   if (!db.configured || !message || reportedNow.has(message) || reportedNow.size >= 20) return;
   if (/^Script error\.?$|ResizeObserver loop|Failed to fetch|NetworkError|Load failed|network connection|connection problem|AbortError/i.test(message) || !navigator.onLine) return;
   if (/(chrome|moz|safari(-web)?)-extension:/.test(detail)) return;

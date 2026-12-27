@@ -74,13 +74,71 @@ async function startUpload(hub: Hub, folderId: string, name: string, size: numbe
   if (!folder) throw new Problem('That folder wasn’t found.', 404);
   if (hub.lead && !hub.lead.write.includes(folderId)) throw new Problem('Project leads can only add files to their project’s folder.', 403);
   await clearUnfinished(hub);
-  const used = (must(await db.from('files').select('size').eq('hub_id', hub.id)) as { size: number }[]).reduce((a, f) => a + Number(f.size), 0);
+  const used = await spaceUsed(hub);
   if (used + size > QUOTA) throw new Problem(`Your hub has used ${mb(used)} of its ${mb(QUOTA)}. Delete some files to make room.`, 413);
 
   const id = crypto.randomUUID(), key = `${hub.id}/${id}`;
   const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type.slice(0, 200) : 'application/octet-stream';
   must(await db.from('files').insert({ id, hub_id: hub.id, folder_id: folderId, name, size, storage_key: key, content_type: contentType, uploaded: false }));
   return { id, url: await signed('PUT', key, 900) };
+}
+
+// Documents and receipts together
+async function spaceUsed(hub: Hub) {
+  const files = must(await db.from('files').select('size').eq('hub_id', hub.id)) as { size: number }[];
+  const receipts = await db.from('money_entries').select('receipt_size').eq('hub_id', hub.id).not('receipt_key', 'is', null);
+  return files.reduce((a, f) => a + Number(f.size), 0) + (receipts.error ? 0 : (receipts.data as { receipt_size: number }[]).reduce((a, r) => a + Number(r.receipt_size || 0), 0));
+}
+
+/* ---------- Receipts on Finances entries ----------
+   Only the hub's own account: project leads never reach finances. Stored under the hub's id, like files. */
+type Entry = { id: string; hub_id: string; receipt_key: string | null; receipt_name: string | null; receipt_type: string | null; receipt_ok: boolean };
+async function ownEntry(hub: Hub, id: string): Promise<Entry> {
+  if (hub.lead) throw new Problem('Only the hub’s leadership can see finances.', 403);
+  const e = must(await db.from('money_entries').select('id, hub_id, receipt_key, receipt_name, receipt_type, receipt_ok').eq('id', id).eq('hub_id', hub.id).maybeSingle()) as Entry | null;
+  if (!e) throw new Problem('That entry wasn’t found.', 404);
+  return e;
+}
+async function startReceipt(hub: Hub, entryId: string, name: string, size: number, type: string) {
+  const e = await ownEntry(hub, entryId);
+  name = String(name).replace(/[\u0000-\u001f\/\\]+/g, ' ').trim().slice(0, 255);
+  if (!name) throw new Problem('That file has no name.');
+  if (!(size > 0)) throw new Problem(`“${name}” is empty.`);
+  if (size > MAX_FILE) throw new Problem(`“${name}” is ${mb(size)}. Receipts can be up to ${mb(MAX_FILE)}.`);
+  const used = await spaceUsed(hub);
+  if (used + size > QUOTA) throw new Problem(`Your hub has used ${mb(used)} of its ${mb(QUOTA)}. Delete some files to make room.`, 413);
+  // Replacing a receipt: the old one goes
+  if (e.receipt_key?.startsWith(hub.id + '/')) await removeObject(e.receipt_key).catch(() => {});
+  const key = `${hub.id}/receipts/${crypto.randomUUID()}`;
+  const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type.slice(0, 200) : 'application/octet-stream';
+  must(await db.from('money_entries').update({ receipt_key: key, receipt_name: name, receipt_size: size, receipt_type: contentType, receipt_ok: false }).eq('id', e.id).eq('hub_id', hub.id));
+  return { url: await signed('PUT', key, 900) };
+}
+async function finishReceipt(hub: Hub, entryId: string) {
+  const e = await ownEntry(hub, entryId);
+  if (!e.receipt_key?.startsWith(hub.id + '/')) throw new Problem('That receipt wasn’t found.', 404);
+  const head = await r2.fetch(objectUrl(e.receipt_key), { method: 'HEAD' });
+  if (!head.ok) throw new Problem(`“${e.receipt_name}” didn’t finish uploading. Please try again.`, 409);
+  const size = Number(head.headers.get('content-length')) || 0;
+  if (size > MAX_FILE) { await removeObject(e.receipt_key); await clearReceipt(hub, e.id); throw new Problem(`“${e.receipt_name}” is too large.`, 413); }
+  must(await db.from('money_entries').update({ receipt_ok: true, ...(size ? { receipt_size: size } : {}) }).eq('id', e.id).eq('hub_id', hub.id));
+  return { receipt: { name: e.receipt_name, size } };
+}
+async function openReceipt(hub: Hub, entryId: string, download: boolean) {
+  const e = await ownEntry(hub, entryId);
+  if (!e.receipt_key?.startsWith(hub.id + '/') || !e.receipt_name) throw new Problem('That receipt wasn’t found.', 404);
+  if (!e.receipt_ok) throw new Problem('That receipt didn’t finish uploading. Attach it again.', 409);
+  return { url: await fileLink({ name: e.receipt_name, storage_key: e.receipt_key, content_type: e.receipt_type }, download) };
+}
+const clearReceipt = (hub: Hub, id: string) => db.from('money_entries').update({ receipt_key: null, receipt_name: null, receipt_size: null, receipt_type: null, receipt_ok: false }).eq('id', id).eq('hub_id', hub.id).then(must);
+async function removeReceipt(hub: Hub, entryId: string) {
+  const e = await ownEntry(hub, entryId);
+  if (e.receipt_key?.startsWith(hub.id + '/')) {
+    const r = await removeObject(e.receipt_key);
+    if (!r.ok && r.status !== 404) throw new Problem('The receipt couldn’t be removed. Try again.', 502);
+  }
+  await clearReceipt(hub, e.id);
+  return {};
 }
 
 // The browser says it's done: check the file really arrived, and record its real size
@@ -379,8 +437,9 @@ async function restoreHub(hubId: string, key: string) {
 // and the admins get an email about new ones
 async function reportError(err: unknown, action: string) {
   const e = err as { message?: string; stack?: string; code?: string; details?: string };
-  const message = e?.message || String(err);
-  const detail = e?.stack || [e?.code, e?.details].filter(Boolean).join(' · ') || JSON.stringify(err);
+  const noValues = (t: string) => t.replace(/Failing row contains .*$/gm, 'Failing row contains (values left out).').replace(/Key \(([^)]*)\)=\([^)]*\)/g, 'Key ($1)=(…)');
+  const message = noValues(e?.message || String(err));
+  const detail = noValues(e?.stack || [e?.code, e?.details].filter(Boolean).join(' · ') || JSON.stringify(err));
   try { await db.rpc('report_error', { p_source: 'files', p_message: message, p_detail: detail, p_page: action, p_version: '', p_browser: '' }); } catch { /* never let reporting break the reply */ }
 }
 
@@ -417,6 +476,10 @@ Deno.serve(async req => {
       case 'open': return reply(await openFile(hub, String(body.fileId), Boolean(body.download)));
       case 'delete': return reply(await deleteFile(hub, String(body.fileId)));
       case 'deleteFolder': return reply(await deleteFolder(hub, String(body.folderId)));
+      case 'receiptUpload': return reply(await startReceipt(hub, String(body.entryId), String(body.name || ''), Number(body.size), String(body.type || '')));
+      case 'receiptDone': return reply(await finishReceipt(hub, String(body.entryId)));
+      case 'receiptOpen': return reply(await openReceipt(hub, String(body.entryId), Boolean(body.download)));
+      case 'receiptRemove': return reply(await removeReceipt(hub, String(body.entryId)));
       default: throw new Problem('Unknown request.');
     }
   } catch (err) {

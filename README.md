@@ -31,6 +31,10 @@ Each hub's leadership team signs in with the hub's shared account and can:
 - **Documents**: folders (Onboarding, Charter, Monthly Meetings, Notes, Projects, Finance, Photos)
   with file uploads (up to 50 MB each, dragged in or chosen), opening, downloading, renaming and
   moving. Folders can be added, renamed and deleted (with their files). Only the hub can open its files.
+- **Finances**: the hub's bookkeeping. Income and expenses with categories, who paid or was paid,
+  reference numbers, links to projects and a photo or PDF of each receipt; a profit and loss statement and
+  month-by-month totals for any period (following the hub's financial year), a bank balance from an opening
+  balance, and a download for a fiscal sponsor or tax return. Only the main hub login sees it.
 - **Messages**: private conversations between hubs, plus an "All hubs" announcements channel
   that only global admins can post in. New messages arrive live, and a conversation shows the
   other hub's local time.
@@ -282,6 +286,21 @@ them on any project; a project lead adds them on the projects they lead (while t
 totals for the period, a monthly chart of any figure, totals by project and the latest wins; both spreadsheet downloads include the wins.
 Deleted wins go to Recently deleted like everything else, and come back with their project. Needs the SQL file
 `supabase/migrations/20270103000000_project_impact.sql`.
+
+## Finances
+
+The Finances page keeps a hub's income and expenses. Only the hub's own account (the main hub login) can see
+or change them: project leads don't get the page, and the database has no rules that let leads, other hubs or
+global admins read them (`supabase/migrations/20270105000000_finances.sql`).
+
+- Settings (the gear button): currency, the month the financial year starts, an optional opening bank balance,
+  and the hub's own income and expense categories.
+- Receipts are stored in R2 under `<hub id>/receipts/` through the files function (`receiptUpload`,
+  `receiptDone`, `receiptOpen`, `receiptRemove`), which refuses project leads. Signed-in people can't set
+  the receipt columns themselves; a database trigger stops it. Receipts count toward the hub's storage space.
+- Deleted entries go to Recently deleted with their receipt; the stored receipt is removed when the copy is
+  deleted for good. Finances are in the nightly backups, the hub's full spreadsheet download and search.
+- The download has three sheets: Profit and loss, Transactions (amounts as numbers) and By month.
 
 ## Other languages
 

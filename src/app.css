@@ -609,3 +609,34 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 .worldcols{display:grid;grid-template-columns:1fr 1fr;gap:28px}
 @media(max-width:800px){.worldcols{grid-template-columns:1fr}}
 .langrows .row{grid-template-columns:minmax(0,12em) minmax(0,1fr) 3em}
+/* Finances */
+.tile b.pos,.mtable .pos,.pl .pos{color:var(--ok)}
+.tile b.neg,.num.neg,.pl .neg{color:var(--bad,#c62828)}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nowrap{white-space:nowrap}
+table.pl{width:100%;border-collapse:collapse;font-size:15px}
+.pl th{text-align:left;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);padding:14px 0 6px;border-bottom:1px solid var(--line)}
+.pl thead:first-child th{padding-top:4px}
+.pl td{padding:7px 0;border-bottom:1px solid var(--line)}
+.pl td:first-child{padding-left:12px}
+.pl td.num.mute{width:4.5em;font-size:13px}
+.pl tr.sum td{font-weight:700;border-bottom:0;padding-left:0}
+.pl tr.net td{font-weight:800;font-size:17px;border-top:2px solid var(--ink,currentColor);border-bottom:0;padding:12px 0 2px}
+table.mmonths{width:100%;font-size:14px}
+.mtable td small{display:block;font-size:12px;margin-top:2px}
+.mtable td.rcpt{width:44px;text-align:center}
+.mtable .icon.faint{opacity:.45}.mtable .icon.faint:hover{opacity:1}
+.mtable tfoot td{font-weight:700;border-top:2px solid var(--line);padding-top:10px}
+.kindpick{display:flex;gap:8px;border:0;padding:0;margin:0}
+.kchip{flex:1;display:flex!important;align-items:center;justify-content:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-weight:600;font-size:14px}
+.kchip input{position:absolute;opacity:0;pointer-events:none}
+.kchip.on{border-color:var(--accent);background:var(--pale);color:var(--accent)}
+.kchip:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.rcptfield{display:flex;flex-direction:column;gap:6px}
+.rcptfield .lbl{font-size:14px;font-weight:600}
+.rcptnow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.rcptnow svg{width:18px;height:18px;color:var(--mute)}
+.moneyintro p{max-width:72ch}
+@media print{#moneylist .bar,.mtable td.rcpt,.mtable th:nth-child(5){display:none}}
+.pl th.num{text-align:right}
+#mf-newcat[hidden]{display:none!important}
+@media(max-width:600px){table.mmonths{font-size:12.5px}table.mmonths th,table.mmonths td{padding-left:4px;padding-right:4px}}

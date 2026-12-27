@@ -38,6 +38,9 @@ their agreement to do so.</p>
     locations, focus areas, roles, status, join dates, Toplink access and notes.</li>
   <li><b>Hub activity:</b> projects and tasks, events and who was invited or attended, document folders
     and files, and messages between hubs.</li>
+  <li><b>Finances the hub enters:</b> income and expenses (dates, amounts, categories, descriptions, who
+    paid the hub or whom it paid, reference numbers, notes and links to projects), receipts the hub uploads,
+    and its finance settings (currency, when its financial year starts and an opening bank balance).</li>
 </ul>
 <p>Birthdays are used to work out when members reach the Global Shapers age limit of 30 and move to Alumni.</p>
 
@@ -82,10 +85,14 @@ asks us to for support, or for security or legal reasons. It is not used to trai
     meetings and its folder, plus open folders the hub chooses to share with project leads. They can’t see
     attendance, messages or the hub’s account. This access ends when they no longer lead an active project; for 30 days after their project is completed,
     they can still sign in to record its wins (results such as people reached), and nothing else.</li>
+  <li><b>Finances</b> (income, expenses and receipts) can be seen and changed only by the hub’s own account,
+    the main hub login its leadership team shares. Project leads can’t see them, and neither can other hubs
+    or global admins. The database enforces this, and a receipt opens only for the hub’s account, through a
+    link that works for five minutes. Finances are never shared through event invites or any other link.</li>
   <li><b>Other hubs</b> can see only a hub’s name, city, country and email address, so they can message
     it or invite it to events, and the messages sent to them.</li>
   <li><b>Global admins</b> (volunteers who run Hubkeeper) can see the details a hub gives when it registers,
-    so they can approve it. Hubkeeper doesn’t show them a hub’s members, projects, events or documents.</li>
+    so they can approve it. Hubkeeper doesn’t show them a hub’s members, projects, events, documents or finances.</li>
 </ul>
 <p>We don’t sell information, show advertising, or share information with anyone else, except the
 services below that run Hubkeeper, or where the law requires it.</p>
@@ -94,8 +101,8 @@ services below that run Hubkeeper, or where the law requires it.</p>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
 by Brevo, which receives only the recipient’s email address and the message. Brevo also sends
-Hubkeeper’s own notices (a confirmation when a hub asks to be deleted, and error alerts to the global admins). Files uploaded to Documents
-are stored privately with Cloudflare R2, and in Hubkeeper only the hub that uploaded them can open them.
+Hubkeeper’s own notices (a confirmation when a hub asks to be deleted, and error alerts to the global admins). Files uploaded to Documents,
+and receipts uploaded to Finances, are stored privately with Cloudflare R2, and in Hubkeeper only the hub that uploaded them can open them.
 The exception is a file the hub attaches to an event: the invite includes a link to it, and anyone with
 that link can open the file for as long as it stays attached to the event. Removing it from the event,
 or deleting it, ends the link.
@@ -111,14 +118,15 @@ records stay in “Recently deleted” on the Account page for 30 days, so mista
 then deleted for good.</p>
 <p>A hub can delete its account with “Delete this hub” on the Account page. Seven days later (so it can
 change its mind), the hub’s account and all of its information are deleted: members, attendance,
-projects, events, documents and stored files, its conversations with other hubs, and its Google
+projects, events, documents and stored files, finances and receipts, its conversations with other hubs, and its Google
 connection, which is also cancelled with Google. A project lead who wants their sign-in removed can ask
 their hub or email us, and we will remove it within 30 days.</p>
 <p>Hubkeeper’s database is backed up every night to private storage, so information can be recovered
 after a mistake or a fault. Backups are kept for up to 14 days, plus one a month for up to 12 months,
 and are then deleted. Information deleted from Hubkeeper stays in older backups until they are deleted,
 and is never brought back from them once a hub has deleted its account. Backups don’t include passwords
-or Google connection keys.</p>
+or Google connection keys. Backups include finances. Global admins can bring back what a hub lost from a
+backup, but Hubkeeper only tells them how many records came back, not what they say.</p>
 <p>When something goes wrong in Hubkeeper, it records a short error report for the global admins: what
 went wrong, the page, the app version, the browser and the hub. Email addresses are removed from these
 reports, and they don’t include anything anyone typed.</p>

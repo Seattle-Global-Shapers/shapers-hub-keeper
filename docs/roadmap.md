@@ -23,3 +23,7 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 ## Smaller touches
 - [x] Unread badges on Messages in the sidebar.
 - [x] A pass over the busiest pages (attendance, calendar) on a phone screen.
+
+## Added since
+- [x] Project impact ("wins") and an Impact section on Reports.
+- [x] **Finances.** Income and expenses, receipts, a profit and loss statement for any period and a download for fiscal sponsors and tax returns; only the main hub login sees it.

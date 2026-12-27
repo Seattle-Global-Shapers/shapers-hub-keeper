@@ -99,9 +99,34 @@ export async function loadHub(hub, opts = {}) {
     impactReady: wins !== null,
     folders: folderList(folders, files),
     hubDirectory: dir,
-    convs: await loadConversations(id, dir)
+    convs: await loadConversations(id, dir),
+    ...(opts.lead ? { money: null } : await loadMoney(id))
   };
 }
+
+/* ---------- Finances (only the hub's own account can read these; leads and admins can't) ---------- */
+const moneyOut = e => ({ id: e.id, kind: e.kind, date: e.date, amount: Number(e.amount), category: e.category, desc: e.description,
+  party: e.party, ref: e.reference, project: str(e.project_id), notes: e.notes,
+  receipt: e.receipt_key ? { name: e.receipt_name, size: Number(e.receipt_size || 0), ok: e.receipt_ok } : null });
+export async function loadMoney(hubId) {
+  const [entries, settings] = await Promise.all([
+    sb.from('money_entries').select('*').eq('hub_id', hubId).order('date', { ascending: false }).order('created_at', { ascending: false }),
+    sb.from('finance_settings').select('*').eq('hub_id', hubId).maybeSingle()
+  ]);
+  if (entries.error) return { money: null }; // until the database has finances
+  const st = settings.data;
+  return { money: entries.data.map(moneyOut),
+    moneySet: st ? { currency: st.currency, yearStart: st.year_start, opening: st.opening_balance === null ? null : Number(st.opening_balance), openingDate: str(st.opening_date), categories: st.categories } : null };
+}
+export const saveMoney = (e, hubId) => sb.from('money_entries').upsert({
+  id: e.id, hub_id: hubId, kind: e.kind, date: e.date, amount: e.amount, category: e.category, description: e.desc,
+  party: e.party || '', reference: e.ref || '', project_id: e.project || null, notes: e.notes || ''
+}).select().single().then(must).then(moneyOut);
+export const deleteMoney = id => trashDelete('money', [id], 'money_entries');
+export const saveMoneySettings = (st, hubId) => sb.from('finance_settings').upsert({
+  hub_id: hubId, currency: st.currency, year_start: st.yearStart, opening_balance: st.opening ?? null, opening_date: st.openingDate || null,
+  categories: st.categories || null, updated_at: new Date().toISOString()
+}).then(must);
 
 export async function loadConversations(hubId, dir) {
   const [convs, msgs, reads] = await Promise.all([
