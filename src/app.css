@@ -588,3 +588,8 @@ body.dropping #main{outline:3px dashed var(--accent);outline-offset:-8px}
 #figs:empty{display:none}
 #figs+.btn{margin-top:8px}
 @media print{.impactsplit{grid-template-columns:1fr 1fr}}
+/* Project page: tasks and impact on the left, details on the right; each column stacks on its own */
+.projgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px;align-items:start}
+.pcol{display:flex;flex-direction:column;gap:18px;min-width:0}
+.pcol>.panel{margin:0}
+@media(max-width:1000px){.projgrid{grid-template-columns:minmax(0,1fr)}}

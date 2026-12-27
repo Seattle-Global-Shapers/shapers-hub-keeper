@@ -874,7 +874,7 @@ function impactPanel(p, can) {
   if (!S.impactReady) return '';
   if (!p.wins) p.wins = []; // a project just added here
   const totals = sumFigures(p.wins);
-  return `<section class="panel span2" id="impact" style="min-width:min(100%,300px)"><h2>Impact <small class="mute">${p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
+  return `<section class="panel" id="impact"><h2>Impact <small class="mute">${p.wins.length} win${p.wins.length === 1 ? '' : 's'}</small></h2>
     ${totals.length ? `<div class="impacttotals">${totals.map(f => `<div><b>${f.k === 'money' ? esc(money(f.n, f.cur)) : esc(num(f.n))}</b><span>${esc(f.k === 'money' ? `raised (${f.cur})` : f.k === 'custom' ? f.label : MEASURES[f.k].short(f.n))}</span></div>`).join('')}</div>` : ''}
     ${p.wins.map(w => `<div class="win${S.ui.flash === w.id ? ' flash' : ''}" id="win-${w.id}"><span class="winmark">${svg('star')}</span>
       <${can ? `button class="t taskbtn" data-act="winForm" data-p="${p.id}" data-w="${w.id}"` : 'div class="t taskbtn"'}><b>${esc(w.title)}</b>${w.details ? `<span class="tdet">${esc(w.details)}</span>` : ''}${figChips(w.figures)}<small class="mute">${fmt(w.date)}</small></${can ? 'button' : 'div'}>
@@ -1063,19 +1063,20 @@ VIEWS.project = id => {
   return `<section class="hello"><div class="grow"><h1>${esc(p.name)}</h1><p class="mute">Led by ${esc(name(p.lead))}${p.due ? ' · due ' + fmt(p.due) : ''}${!S.lead && lm && p.status !== 'Completed' ? ` · <button class="linkbtn" data-act="leadInvite" data-id="${id}">Invite ${esc(lm.name.split(' ')[0])} to Hubkeeper</button>` : ''}</p></div>
     ${can ? `<label>Status<select id="projstatus-${id}" data-change="projStatus" data-id="${id}">${opts(Object.keys(PSTATUS), p.status)}</select></label>` : pill(p.status, 'gray')}</section>
   ${can ? `<div class="bar"><button class="btn ghost" data-act="projectForm" data-id="${id}">Edit project</button><button class="btn ghost" data-act="eventForm" data-project="${id}">${svg('calendar')}Schedule meeting</button>${S.lead ? '' : `<button class="btn ghost danger" data-act="delProject" data-id="${id}">${svg('trash')}Delete</button>`}</div>` : `<p class="note" style="margin-bottom:16px">You can see this project. Only its lead and the hub’s leadership can change it.</p>`}
-  <div class="cols">
-    <section class="panel span2" style="min-width:min(100%,300px)"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
+  <div class="projgrid"><div class="pcol pmain">
+    <section class="panel" id="tasks"><h2>Tasks <small class="mute">${d} of ${n} done</small></h2>
       <div class="track" style="margin-bottom:14px"><i style="width:${n ? d / n * 100 : 0}%"></i></div>
       ${p.tasks.map(t => `<div class="task${t.done ? ' done' : ''}${S.ui.flash === t.id ? ' flash' : ''}" id="task-${t.id}"><input type="checkbox" id="t-${t.id}" data-change="task" data-p="${id}" data-t="${t.id}"${t.done ? ' checked' : ''}${ro} aria-label="Done: ${esc(t.title)}">
         <${can ? `button class="t taskbtn" data-act="taskForm" data-p="${id}" data-t="${t.id}"` : 'div class="t taskbtn"'}><b>${esc(t.title)}</b>${t.details ? `<span class="tdet">${esc(t.details)}</span>` : ''}<small class="mute">${esc(assigned(t))}${t.due ? ' · due ' + fmt(t.due, { day: 'numeric', month: 'short' }) : ''}</small></${can ? 'button' : 'div'}>
         ${can ? `<button class="icon" data-act="delTask" data-p="${id}" data-t="${t.id}" aria-label="Delete task ${esc(t.title)}">${svg('trash')}</button>` : ''}</div>`).join('') || '<p class="mute">No tasks yet.</p>'}
       ${can ? `<div class="bar" style="margin:14px 0 0"><button class="btn" data-act="taskForm" data-p="${id}">${svg('plus')}Add task</button><span class="note">Click a task to see or edit its details.</span></div>` : ''}</section>
     ${impactPanel(p, !S.lead || S.lead.winProjects.includes(p.id))}
+  </div><div class="pcol pside">
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
       <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => S.lead ? `<span class="chipm">${av(m)}${esc(name(m))}</span>` : `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
-    <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
     <section class="panel"><h2>Meetings</h2>${meets.map(e => `<button class="li" data-act="viewEvent" data-id="${e.id}" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)}</small></span></button>`).join('') || '<p class="mute">No meetings scheduled.</p>'}</section>
-  </div>`;
+    <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
+  </div></div>`;
 };
 
 VIEWS.calendar = () => {
