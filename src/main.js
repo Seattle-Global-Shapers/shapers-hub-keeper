@@ -869,8 +869,8 @@ async function checkTerms(user) {
 // At the top of the page (not floating), so it never covers buttons such as Undo
 function termsBar() {
   if (!S.needTerms || !['in', 'pending', 'leadoff'].includes(S.phase)) return '';
-  return `<div id="termsbar" role="region" aria-label="Terms of use"><span>${S.termsUpdated ? `The <a href="/terms.html" target="_blank">Terms of use</a> and <a href="/privacy.html" target="_blank">Privacy policy</a> have been updated for the new Finances page. Please read the changes and agree to keep using Hubkeeper.`
-    : `Hubkeeper now has <a href="/terms.html" target="_blank">Terms of use</a>. Please read them, along with the updated <a href="/privacy.html" target="_blank">Privacy policy</a>, and agree to keep using Hubkeeper.`}</span>
+  return `<div id="termsbar" role="region" aria-label="Terms of use"><span>${S.termsUpdated ? `The <a href="/terms" target="_blank">Terms of use</a> and <a href="/privacy" target="_blank">Privacy policy</a> have been updated for the new Finances page. Please read the changes and agree to keep using Hubkeeper.`
+    : `Hubkeeper now has <a href="/terms" target="_blank">Terms of use</a>. Please read them, along with the updated <a href="/privacy" target="_blank">Privacy policy</a>, and agree to keep using Hubkeeper.`}</span>
     <button type="button" class="btn sm" data-act="agreeTerms">I agree</button></div>`;
 }
 
@@ -912,7 +912,7 @@ VIEWS.welcome = () => {
       <li>${svg('documents')}Document cabinet</li><li>${svg('messages')}Hub messaging</li>
     </ul>
     <div class="cta"><a class="btn" href="#login">Sign in</a><a class="btn ghost" href="#register">Register your hub</a></div>
-    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account. <a href="/terms.html">Terms of use</a> · <a href="/privacy.html">Privacy policy</a></small>
+    <small class="mute">For Global Shapers hubs. Each hub signs in with its shared hub account. <a href="/terms">Terms of use</a> · <a href="/privacy">Privacy policy</a></small>
   </section>
   <section class="art" aria-hidden="true">
     <div class="mock">
@@ -959,7 +959,7 @@ VIEWS.register = () => {
   <button class="btn ghost full" name="via" value="password">Register with email and password</button>`}
   <p class="err" id="regerr" role="alert"></p>
   ${inside && S.declined ? `<p class="note">Not registering again? ${deleteMineBtn()}</p>` : ''}
-  <p class="note terms">By registering, you agree to Hubkeeper’s <a href="/terms.html" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy.html" target="_blank">Privacy policy</a>.</p>
+  <p class="note terms">By registering, you agree to Hubkeeper’s <a href="/terms" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy" target="_blank">Privacy policy</a>.</p>
 </form></div>`;
 };
 
@@ -982,7 +982,7 @@ VIEWS.lead = arg => {
   <label>Choose a password<input id="lepass" name="password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" required></label>
   <button class="btn full">Create account</button>
   <p class="err" id="leaderr" role="alert"></p>
-  <p class="note terms">By creating an account, you agree to Hubkeeper’s <a href="/terms.html" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy.html" target="_blank">Privacy policy</a>.</p>
+  <p class="note terms">By creating an account, you agree to Hubkeeper’s <a href="/terms" target="_blank">Terms of use</a> and confirm you’ve read the <a href="/privacy" target="_blank">Privacy policy</a>.</p>
   <p class="note">Already have an account? <a href="#login">Sign in</a>.</p>
 </form></div>`;
 };
@@ -1610,7 +1610,7 @@ VIEWS.account = () => {
       <dl><dt>Sign-in</dt><dd>${S.provider === 'google' ? 'Google account' : 'Email and password'} (${esc(S.email)})</dd></dl>
       <p class="note" style="margin:12px 0">When leadership changes: pass on the hub email login and its backup codes, change the password, then sign out all devices so last year’s team is logged out.</p>
       <div class="bar" style="margin:0"><button class="btn ghost danger" data-act="signoutAll">${svg('lock')}Sign out of all devices</button></div>
-      <p class="note" style="margin-top:12px"><a href="/terms.html" target="_blank">Terms of use</a> · <a href="/privacy.html" target="_blank">Privacy policy</a></p></section>
+      <p class="note" style="margin-top:12px"><a href="/terms" target="_blank">Terms of use</a> · <a href="/privacy" target="_blank">Privacy policy</a></p></section>
     ${deletePanel()}
   </div></div>`;
 };

@@ -1,0 +1,6 @@
+# Hubkeeper: the welcome page, terms and privacy policy can be shown in search results.
+# Everything else is behind a hub's sign-in, so there's nothing more to find.
+User-agent: *
+Allow: /
+
+Sitemap: https://hubkeeper.org/sitemap.xml
