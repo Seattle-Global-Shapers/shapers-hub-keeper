@@ -8,7 +8,7 @@ Use the Google account that owns the Google Cloud project (seattleshapers@gmail.
 
 ## 1. Before submitting
 
-1. **Privacy policy**: check that https://hubkeeper.org/privacy.html has the section
+1. **Privacy policy**: check that https://hubkeeper.org/privacy has the section
    "Google Calendar and Gmail".
 2. **Domain ownership**: in [Google Search Console](https://search.google.com/search-console),
    add a **Domain** property for `hubkeeper.org` and verify it with the DNS (TXT) record Google
@@ -21,7 +21,7 @@ Use the Google account that owns the Google Cloud project (seattleshapers@gmail.
      doesn't need it.
 4. **Google Auth Platform > Branding**:
    - App name `Hubkeeper`, user support email, developer contact email.
-   - App home page `https://hubkeeper.org`, privacy policy `https://hubkeeper.org/privacy.html`.
+   - App home page `https://hubkeeper.org`, privacy policy `https://hubkeeper.org/privacy`.
    - Authorized domains: only `hubkeeper.org` (remove `supabase.co` if it's listed).
 5. **Google Auth Platform > Data Access**: the sensitive scopes should be exactly
    `.../auth/calendar.events.owned` and `.../auth/gmail.send`. Remove `.../auth/calendar.events`
@@ -34,6 +34,9 @@ Use the Google account that owns the Google Cloud project (seattleshapers@gmail.
 Google asks for an app description and a reason for each scope. Copy these.
 
 **App description / how the app uses Google data**
+
+(Hubkeeper is not an integration or automation service: each hub connects its own Google account,
+and both permissions are used only for the features below.)
 
 > Hubkeeper (hubkeeper.org) is a free, volunteer-run organising tool for local hubs of the
 > Global Shapers Community, a network of young people started by the World Economic Forum. Each
@@ -53,23 +56,30 @@ Google asks for an app description and a reason for each scope. Copy these.
 > changes or deletes any other event. This is the narrowest scope that allows creating, updating,
 > deleting and reading events on the user's own calendar: read-only scopes can't create events, and
 > calendar.app.created only works on separate secondary calendars, so invitations wouldn't come from
-> the hub's own calendar that its members know.
+> the hub's own calendar that its members know. The broader calendar and calendar.events scopes
+> aren't requested.
 
 **`https://www.googleapis.com/auth/gmail.send`**
 
 > Hubkeeper sends short notification emails that the hub has switched on: when a member is added to
-> a project team, when a task is assigned to them, and a reminder two days before a task is due.
+> a project team, when a task is assigned to them, a reminder two days before a task is due, and on
+> Mondays a summary to each project lead of their project's tasks due that week.
 > Emails are sent from the hub's own Gmail address so members can reply directly to their hub, and
 > only to the email addresses of the hub's own members. Hubkeeper never reads, searches, changes or
-> deletes any email; gmail.send is the narrowest Gmail scope that allows sending. Sending from a
+> deletes any email; gmail.send is the narrowest Gmail scope that allows sending, and no other Gmail
+> scope is requested. Sending from a
 > separate email service would not let members reply to their hub's own inbox.
 
 **If asked how the data is protected**
 
 > The hub's Google refresh token is stored in a database table that no user account can read,
 > protected by row-level security, and is used only by Hubkeeper's server-side function over
-> encrypted connections. Hubkeeper keeps no copies of calendar or email content, only guests'
-> replies to its own events. Disconnecting revokes the token with Google and deletes it.
+> encrypted connections (HTTPS/TLS). The database is encrypted at rest (AES-256) by Supabase, its
+> host, and Google data isn't shared with any other company or AI provider. Hubkeeper keeps no
+> copies of calendar or email content, only each Hubkeeper event's Google id, Meet link and guests'
+> replies. Disconnecting revokes the token with Google and deletes it; the token is never in backups.
+> The privacy policy's "Google Calendar and Gmail" and "How information is protected" sections
+> cover this in full.
 
 ## 3. The video
 
