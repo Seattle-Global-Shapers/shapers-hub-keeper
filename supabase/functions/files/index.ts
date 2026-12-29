@@ -487,6 +487,12 @@ async function reportError(err: unknown, action: string) {
 Deno.serve(async req => {
   let action = '';
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // For an uptime monitor: GET …/functions/v1/files?health answers "ok" when this function and the
+  // database both respond, and reveals nothing else. No key needed.
+  if ((req.method === 'GET' || req.method === 'HEAD') && new URL(req.url).searchParams.has('health')) {
+    const r = await db.from('hubs').select('id', { count: 'exact', head: true });
+    return new Response(r.error ? 'down' : 'ok', { status: r.error ? 503 : 200, headers: { 'content-type': 'text/plain', 'cache-control': 'no-store' } });
+  }
   if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
   try {
     if (!BUCKET || !env('R2_ACCESS_KEY_ID')) throw new Problem('File storage isn’t set up yet.', 503);

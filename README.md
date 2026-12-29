@@ -330,8 +330,9 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
 
 - **Uptime alerts**: a free UptimeRobot account (or similar) checks two addresses every 5 minutes and emails
   when either stops answering: `https://hubkeeper.org` (the website) and
-  `https://<project>.supabase.co/rest/v1/rpc/health?apikey=<publishable key>` (the database; answers `"ok"`
-  and nothing else). The regular check also counts as activity, so a free Supabase project isn't paused
+  `https://<project>.supabase.co/functions/v1/files?health` (the `files` function and the database; answers
+  `ok`, or `down` with status 503, and nothing else; no key needed). The database also has
+  `rest/v1/rpc/health?apikey=<publishable key>`, which answers `"ok"`. The regular check also counts as activity, so a free Supabase project isn't paused
   for being idle.
 - **Usage**: Cloudflare Web Analytics (Workers & Pages > hubkeeper-site > Metrics > Web Analytics) counts
   page visits without cookies. The privacy policy mentions it.
