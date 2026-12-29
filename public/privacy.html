@@ -63,12 +63,27 @@ hub to allow two things, and Hubkeeper uses them only as described here:</p>
     Gmail address, only to the hub’s own members. Hubkeeper cannot read, search or delete
     anything in the hub’s Gmail.</li>
 </ul>
-<p>To do this, Hubkeeper keeps a connection key from Google for each connected hub. It is stored in
-Hubkeeper’s database where no hub account, global admin or website visitor can read it, and is used
-only by Hubkeeper’s server to make the requests above. Hubkeeper doesn’t keep copies of the hub’s
-calendar or email beyond the replies to its own events.</p>
-<p>A hub can disconnect at any time with “Disconnect” on the Account page, which also cancels the key
-with Google, or from its Google Account’s security settings
+<p>From Google, Hubkeeper stores only:</p>
+<ul>
+  <li>the connected Google account’s email address, shown on the Account page so the hub knows which account is connected;</li>
+  <li>a connection key (an OAuth refresh token) and the calendar’s time zone, used to make the requests above;</li>
+  <li>for each event Hubkeeper put in Google Calendar: Google’s id for the event, its Google Meet link,
+    and each guest’s reply (yes, maybe, no or not yet), matched to the guest’s email address.</li>
+</ul>
+<p>Hubkeeper doesn’t store or read any other calendar events, and doesn’t store any email: notifications are
+written by Hubkeeper and handed to Gmail to send. It doesn’t make aggregated, anonymised or other derived data
+from Google user data. The connection key is stored in Hubkeeper’s database where no hub account, global admin
+or website visitor can read it, and is used only by Hubkeeper’s server.</p>
+<p><b>Who receives Google user data.</b> It is stored with Supabase, Hubkeeper’s database host (see
+<a href="#where">Where it’s stored</a>), and is sent only between Hubkeeper and Google. It isn’t shared with
+any other company, subprocessor or AI provider. Notification emails go out through the hub’s own Gmail, not
+through Brevo. Within Hubkeeper, guests’ replies are shown only to the hub that created the event and the project leads who can see its calendar.</p>
+<p><b>How long it’s kept.</b> The connection key and the connected email address are kept while the hub
+stays connected. Disconnecting deletes them straight away. Guests’ replies are kept with the event and are
+deleted when the event is deleted (after 30 days in Recently deleted). Everything is deleted when the hub
+deletes its account. The connection key is never included in backups.</p>
+<p>A hub can disconnect at any time with “Disconnect” on the Account page, which cancels the key
+with Google and deletes it from Hubkeeper, or from its Google Account’s security settings
 (<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>).</p>
 <p>Hubkeeper’s use and transfer of information received from Google APIs adheres to the
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
@@ -99,7 +114,7 @@ asks us to for support, or for security or legal reasons. It is not used to trai
 <p>We don’t sell information, show advertising, or share information with anyone else, except the
 services below that run Hubkeeper, or where the law requires it.</p>
 
-<h2>Where it’s stored</h2>
+<h2 id="where">Where it’s stored</h2>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
 by Brevo, which receives only the recipient’s email address and the message. Brevo also sends
@@ -113,9 +128,26 @@ To show the weather and place hubs on the map, the hub’s city and country are 
 Open-Meteo, a free weather service; like any website, it also sees the visitor’s internet address.
 Cloudflare Web Analytics counts visits to pages, to show which parts of Hubkeeper are used. It sets no cookies,
 doesn’t follow anyone across websites, and doesn’t record names, email addresses or anything a hub has entered.
-Information is sent over encrypted connections.</p>
+</p>
 <p>The volunteers who manage Hubkeeper’s accounts with these providers can technically reach stored
 information. They only do so when a hub asks for help, or for security or legal reasons.</p>
+
+<h2>How information is protected</h2>
+<ul>
+  <li><b>Encrypted in transit.</b> Every connection to Hubkeeper, its database and file storage, and between
+    Hubkeeper and Google, uses HTTPS (TLS).</li>
+  <li><b>Encrypted at rest.</b> Supabase encrypts the database and its backups on disk (AES-256), and
+    Cloudflare R2 encrypts every stored file, receipt and nightly backup.</li>
+  <li><b>Access controls.</b> The database checks every request against the signed-in account (row-level
+    security), so a hub can reach only its own records, project leads only what their projects allow, and
+    global admins none of a hub’s members, projects, events, documents or finances. Storage keys and the Google
+    connection keys are kept only on Hubkeeper’s server, never in the browser.</li>
+  <li><b>Files.</b> Files and receipts are private. They open only through links made for the hub’s own
+    account that stop working after a few minutes (except a file the hub attaches to an event, as described above).</li>
+  <li><b>Passwords</b> are stored only as secure one-way hashes by Supabase. Nobody at Hubkeeper can see them.
+    Email addresses must be confirmed before an account can be used.</li>
+  <li><b>Providers’ accounts</b> are limited to the few volunteers who run Hubkeeper.</li>
+</ul>
 
 <h2>Keeping and deleting information</h2>
 <p>A hub can change or remove its members, projects, events and other records at any time. Deleted
