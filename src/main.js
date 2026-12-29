@@ -1484,7 +1484,7 @@ function impactReport(D, r) {
       ${bars(per.map(x => ({ v: x.n, label: parse(x.m + '-01').toLocaleDateString(undefined, { month: 'short' }), tip: `${parse(x.m + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}: ${val(cur, x.n)}` })), nice, `${label(cur)} each month`)}</div>` : ''}
     <div class="impactsplit">
       <div><h3>By project</h3><ul class="plain">${projects.map(p => { const ws = D.wins.filter(w => w.p === p); return `<li class="li"><a href="#project-${p.id}" class="t" style="color:inherit;text-decoration:none"><b>${esc(p.name)}</b><small>${ws.length} win${ws.length === 1 ? '' : 's'}</small>${figChips(sumFigures(ws))}</a></li>`; }).join('')}</ul></div>
-      <div><h3>Latest wins${D.wins.length > 5 ? ` <small class="mute">${S.ui.rwinsAll ? D.wins.length : `5 of ${D.wins.length}`}</small>` : ''}</h3><ul class="plain">${D.wins.slice(0, S.ui.rwinsAll ? D.wins.length : 5).map(w => `<li class="li"><a href="#project-${w.p.id}" class="t" data-act="openWin" data-p="${w.p.id}" data-w="${w.id}" style="color:inherit;text-decoration:none"><b>${esc(w.title)}</b><small>${fmt(w.date)} · ${esc(w.p.name)}</small>${figChips(w.figures)}</a></li>`).join('')}</ul>${D.wins.length > 5 ? `<button class="linkbtn noprint" data-act="rwinsAll">${S.ui.rwinsAll ? 'Show only the latest 5' : `Show all ${D.wins.length} wins`}</button>` : ''}
+      <div><h3>Latest wins</h3><ul class="plain">${D.wins.slice(0, 8).map(w => `<li class="li"><a href="#project-${w.p.id}" class="t" data-act="openWin" data-p="${w.p.id}" data-w="${w.id}" style="color:inherit;text-decoration:none"><b>${esc(w.title)}</b><small>${fmt(w.date)} · ${esc(w.p.name)}</small>${figChips(w.figures)}</a></li>`).join('')}</ul>
         ${D.wins.length > 8 ? `<p class="note">${D.wins.length - 8} more in the download.</p>` : ''}</div>
     </div></section>`;
 }
@@ -2862,7 +2862,6 @@ const A = {
     save(() => db.saveMoneySettings(S.moneySet, H()), 'Marked as not hub income'); },
   winUndismiss: () => { S.moneySet = { ...moneySet(), dismissed: [] }; $('dialog[open]')?.close(); render(); save(() => db.saveMoneySettings(S.moneySet, H()), 'Project wins will be suggested again'); },
   winFinAll: () => { S.ui.wfinAll = !S.ui.wfinAll; render(); },
-  rwinsAll: () => { S.ui.rwinsAll = !S.ui.rwinsAll; render(); },
   winsMore: d => { S.ui.wall[d.p] = !S.ui.wall[d.p]; render(); },
   delWin: d => { const p = proj(d.p); p.wins = p.wins.filter(w => w.id !== d.w); render(); save(() => db.deleteWin(d.w), 'Win deleted'); },
   figAdd: () => { $('#figs').insertAdjacentHTML('beforeend', figRow({ k: 'people', n: '' })); $('#figs .figrow:last-child select').focus(); },
