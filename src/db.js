@@ -109,15 +109,16 @@ const moneyOut = e => ({ id: e.id, kind: e.kind, date: e.date, amount: Number(e.
   party: e.party, ref: e.reference, project: str(e.project_id), notes: e.notes, win: str(e.win_id),
   receipt: e.receipt_key ? { name: e.receipt_name, size: Number(e.receipt_size || 0), ok: e.receipt_ok } : null });
 export async function loadMoney(hubId) {
-  const [entries, settings, wins] = await Promise.all([
+  const [entries, settings, wins, budgets] = await Promise.all([
     sb.from('money_entries').select('*').eq('hub_id', hubId).order('date', { ascending: false }).order('created_at', { ascending: false }),
     sb.from('finance_settings').select('*').eq('hub_id', hubId).maybeSingle(),
-    sb.from('money_entries').select('win_id').limit(0) // fails until the database links wins to income
+    sb.from('money_entries').select('win_id').limit(0), // fails until the database links wins to income
+    sb.from('finance_settings').select('budgets').limit(0) // fails until the database has budgets
   ]);
   if (entries.error) return { money: null }; // until the database has finances
   const st = settings.data;
-  return { money: entries.data.map(moneyOut), moneyWins: !wins.error,
-    moneySet: st ? { currency: st.currency, yearStart: st.year_start, opening: st.opening_balance === null ? null : Number(st.opening_balance), openingDate: str(st.opening_date), categories: st.categories, dismissed: st.dismissed_wins || [] } : null };
+  return { money: entries.data.map(moneyOut), moneyWins: !wins.error, moneyBudgets: !budgets.error,
+    moneySet: st ? { currency: st.currency, yearStart: st.year_start, opening: st.opening_balance === null ? null : Number(st.opening_balance), openingDate: str(st.opening_date), categories: st.categories, dismissed: st.dismissed_wins || [], budgets: st.budgets || {}, quarterEmail: st.quarter_email ?? true } : null };
 }
 export const saveMoney = (e, hubId) => sb.from('money_entries').upsert({
   id: e.id, hub_id: hubId, kind: e.kind, date: e.date, amount: e.amount, category: e.category, description: e.desc,
@@ -131,7 +132,8 @@ export async function saveMoneyMany(list, hubId) {
 export const deleteMoney = id => trashDelete('money', [id], 'money_entries');
 export const saveMoneySettings = (st, hubId) => sb.from('finance_settings').upsert({
   hub_id: hubId, currency: st.currency, year_start: st.yearStart, opening_balance: st.opening ?? null, opening_date: st.openingDate || null,
-  categories: st.categories || null, updated_at: new Date().toISOString(), ...(st.dismissed ? { dismissed_wins: st.dismissed } : {})
+  categories: st.categories || null, updated_at: new Date().toISOString(), ...(st.dismissed ? { dismissed_wins: st.dismissed } : {}),
+  ...(st.budgets ? { budgets: st.budgets, quarter_email: st.quarterEmail !== false } : {})
 }).then(must);
 
 export async function loadConversations(hubId, dir) {

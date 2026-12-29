@@ -27,3 +27,12 @@ Improvements agreed on 24 December 2026, most important first. Tick them off as 
 ## Added since
 - [x] Project impact ("wins") and an Impact section on Reports.
 - [x] **Finances.** Income and expenses, receipts, a profit and loss statement for any period and a download for fiscal sponsors and tax returns; only the main hub login sees it.
+- [x] Finances import (lists and profit and loss summaries), money raised in project wins suggested as income.
+- [x] Project budgets, a Monday summary to project leads, and a quarterly Finances email.
+- [x] Uptime alerts and privacy-friendly usage stats (set up in UptimeRobot and Cloudflare).
+
+## Ideas for later
+- [ ] Two-step sign-in (authenticator app) for the shared hub login.
+- [ ] A guided leadership handover: new email and password, sign out every device, review project leads.
+- [ ] An activity log of who changed or deleted what.
+- [ ] Security headers (Content-Security-Policy, Strict-Transport-Security).

@@ -283,6 +283,47 @@ async function sendEmail(to: string[], subject: string, text: string) {
   });
   if (!r.ok) throw new Problem(`Brevo didn’t send the email (${r.status} ${(await r.text()).slice(0, 200)})`, 502);
 }
+/* At the start of each quarter of a hub's financial year (its first day, UTC): a short email to the hub's
+   login address with last quarter's totals and expenses missing a receipt. Only hubs that use Finances,
+   and not if they turned it off in Finance settings. quarter_sent stops a second copy the same quarter. */
+async function quarterEmails(now = new Date()) {
+  if (now.getUTCDate() !== 1 || !env('BREVO_API_KEY')) return { sent: 0 };
+  const settings = await db.from('finance_settings').select('hub_id, currency, year_start, quarter_email, quarter_sent');
+  if (settings.error) return { sent: 0, skipped: 'the database doesn’t have quarterly emails yet' };
+  const using = must(await db.from('money_entries').select('hub_id')) as any[];
+  const hubIds = [...new Set(using.map(e => e.hub_id))];
+  if (!hubIds.length) return { sent: 0 };
+  const hubs = must(await db.from('hubs').select('id, name, email, status').in('id', hubIds)) as any[];
+  const y = now.getUTCFullYear(), m = now.getUTCMonth(); // 0-11
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  let sent = 0, failed = 0;
+  for (const hub of hubs) {
+    const st = (settings.data as any[]).find(x => x.hub_id === hub.id);
+    if (hub.status !== 'approved' || st?.quarter_email === false || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(hub.email || ''))) continue;
+    if (((m - ((st?.year_start || 1) - 1)) % 3 + 3) % 3 !== 0) continue; // not the start of one of this hub's quarters
+    const from = iso(new Date(Date.UTC(y, m - 3, 1))), to = iso(new Date(Date.UTC(y, m, 0)));
+    const label = `${from}..${to}`;
+    if (st?.quarter_sent === label) continue;
+    const es = must(await db.from('money_entries').select('kind, amount, receipt_key, receipt_ok').eq('hub_id', hub.id).gte('date', from).lte('date', to)) as any[];
+    const sum = (k: string) => es.filter(e => e.kind === k).reduce((a, e) => a + Math.round(Number(e.amount) * 100), 0) / 100;
+    const cur = st?.currency, cash = (n: number) => { try { if (cur) return n.toLocaleString('en-US', { style: 'currency', currency: cur }); } catch { /* unknown currency */ }
+      return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    const inc = es.filter(e => e.kind === 'in'), out = es.filter(e => e.kind === 'out'), noRec = out.filter(e => !(e.receipt_key && e.receipt_ok)).length;
+    const month = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+    const period = `${month(from)}${from.slice(0, 4) === to.slice(0, 4) ? '' : ' ' + from.slice(0, 4)} to ${month(to)} ${to.slice(0, 4)}`, net = sum('in') - sum('out');
+    const site = (env('SITE_URL') || 'https://hubkeeper.org').replace(/\/$/, '');
+    const text = `Hello ${hub.name} team,\n\nA new quarter has started. Here’s how ${period} looks in Hubkeeper’s Finances:\n\n` +
+      `  Income: ${cash(sum('in'))} (${inc.length} entr${inc.length === 1 ? 'y' : 'ies'})\n  Expenses: ${cash(sum('out'))} (${out.length} entr${out.length === 1 ? 'y' : 'ies'})\n  ${net < 0 ? 'Deficit' : 'Surplus'}: ${cash(net)}\n` +
+      (noRec ? `\n${noRec} expense${noRec === 1 ? ' doesn’t' : 's don’t'} have a receipt attached yet.\n` : '') +
+      `\nNow is a good time to add anything that’s missing (donations, fees, receipts) while it’s fresh: ${site}/#money\n\n` +
+      `You can turn this email off in Finances > Settings.\nHubkeeper`;
+    try {
+      await sendEmail([hub.email], `${hub.name}: your finances for ${period}`, text); sent++;
+      if (st) must(await db.from('finance_settings').update({ quarter_sent: label }).eq('hub_id', hub.id));
+    } catch (err) { console.error('quarter email', hub.id, err); failed++; }
+  }
+  return { sent, failed };
+}
 const SOURCE_NAME: Record<string, string> = { app: 'In the app', google: 'Google Calendar and Gmail', files: 'File storage and backups' };
 async function alerts() {
   const fresh = must(await db.from('error_reports').select('id, source, message, page, version, browser, count, first_seen, hubs(name)')
@@ -457,7 +498,8 @@ Deno.serve(async req => {
       if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
       const deletedHubs = await deleteDueHubs();
       const purged = await purgeStorage(), brevo = await brevoCheck().catch(e => String(e?.message || e));
-      return reply({ deletedHubs, purged, brevo, backup: await backup() });
+      const quarter = await quarterEmails(body.now ? new Date(body.now) : undefined).catch(e => ({ error: String(e?.message || e) }));
+      return reply({ deletedHubs, purged, brevo, quarter, backup: await backup() });
     }
     if (body.action === 'scheduleDeletion') return reply(await scheduleDeletion(req, body.name));
     if (body.action === 'cancelDeletion') return reply(await cancelDeletion(req));

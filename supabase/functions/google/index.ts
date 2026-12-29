@@ -369,6 +369,54 @@ async function reminders() {
   return { sent, failed };
 }
 
+/* Mondays: one email to each project lead listing their projects' unfinished tasks that are overdue or due
+   in the next 7 days. Goes out from the hub's own Gmail, like the task reminders; nothing is sent when
+   nothing is due, or when the hub turned "Weekly summary to project leads" off. */
+async function leadDigests() {
+  const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const today = day(0), end = day(6);
+  const projects = must(await db.from('projects').select('id, name, hub_id, lead_id').neq('status', 'Completed').not('lead_id', 'is', null)) as any[];
+  if (!projects.length) return { sent: 0, failed: 0 };
+  const tasks = must(await db.from('tasks').select('id, title, due, project_id, owner_id').in('project_id', projects.map(p => p.id))
+    .eq('done', false).not('due', 'is', null).lte('due', end).order('due')) as any[];
+  if (!tasks.length) return { sent: 0, failed: 0 };
+  const links = await db.from('task_assignees').select('task_id, member_id').in('task_id', tasks.map(t => t.id));
+  const hubIds = [...new Set(projects.map(p => p.hub_id))];
+  const [hubRows, members] = await Promise.all([
+    db.from('hubs').select('id, name, notify, status').in('id', hubIds).then(must),
+    db.from('members').select('id, name, email, hub_id').in('hub_id', hubIds).then(must)
+  ]) as [any[], any[]];
+  const who = (t: any, lead: string) => {
+    const ids = links.error ? (t.owner_id ? [t.owner_id] : []) : (links.data as any[]).filter(l => l.task_id === t.id).map(l => l.member_id);
+    return ids.map(id => id === lead ? 'you' : members.find(m => m.id === id)?.name).filter(Boolean).join(', ');
+  };
+  const when = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  // One email per lead per hub, covering all the projects they lead there
+  const byLead = new Map<string, any[]>();
+  for (const p of projects) { const k = `${p.hub_id}|${p.lead_id}`; byLead.set(k, [...(byLead.get(k) || []), p]); }
+  let sent = 0, failed = 0;
+  const keys = new Map<string, { link: Link; key: string } | null>();
+  for (const [k, ps] of byLead) {
+    const [hubId, leadId] = k.split('|'), hub = hubRows.find(h => h.id === hubId), lead = members.find(m => m.id === leadId);
+    if (!hub || hub.status !== 'approved' || hub.notify?.leadweek === false || !lead || !EMAIL.test(String(lead.email || '').trim())) continue;
+    const sections = ps.map(p => ({ p, ts: tasks.filter(t => t.project_id === p.id) })).filter(x => x.ts.length);
+    if (!sections.length) continue;
+    if (!keys.has(hubId)) {
+      const link = must(await db.from('google_links').select('*').eq('hub_id', hubId).maybeSingle()) as Link | null;
+      keys.set(hubId, link ? await accessToken(link).then(key => ({ link, key })).catch(() => null) : null);
+    }
+    const g = keys.get(hubId); if (!g) continue;
+    const n = sections.reduce((a, x) => a + x.ts.length, 0), late = sections.reduce((a, x) => a + x.ts.filter((t: any) => t.due < today).length, 0);
+    const body = sections.map(({ p, ts }) => `${p.name}\n${ts.map((t: any) => `  • ${t.title} — ${t.due < today ? `overdue since ${when(t.due)}` : `due ${when(t.due)}`}${who(t, leadId) ? ` (${who(t, leadId)})` : ' (not assigned)'}`).join('\n')}`).join('\n\n');
+    const first = String(lead.name || 'there').split(' ')[0];
+    const text = `Hi ${first},\n\nHere’s what’s coming up on the project${ps.length === 1 ? '' : 's'} you lead this week (${when(today)} to ${when(end)}):\n\n${body}\n\n` +
+      `Tick off what’s done or change due dates in Hubkeeper: ${SITE.replace(/\/$/, '')}/#projects\n\nIf you need help with any of these, just reply to this email.\n${hub.name}`;
+    try { await gmail(g.key, g.link, hub.name, String(lead.email).trim(), `This week: ${n} task${n === 1 ? '' : 's'} due${late ? `, ${late} overdue` : ''}`, text); sent++; }
+    catch (err) { console.error('lead digest', k, err); failed++; }
+  }
+  return { sent, failed };
+}
+
 /* ---------- Who is asking ---------- */
 
 async function callerHub(req: Request): Promise<Hub> {
@@ -418,7 +466,10 @@ Deno.serve(async req => {
     const cron = req.headers.get('x-hubkeeper-cron');
     if (body.action === 'reminders') {
       if (!env('CRON_SECRET') || cron !== env('CRON_SECRET')) throw new Problem('Not allowed.', 403);
-      return reply(await reminders());
+      const r = await reminders();
+      // Mondays (or when asked, for testing): the weekly summary to project leads
+      const weekly = new Date().getUTCDay() === 1 || body.weekly === true ? await leadDigests().catch(e => ({ error: String(e?.message || e) })) : null;
+      return reply({ ...r, weekly });
     }
     const hub = await callerHub(req);
     if (hub.lead && ['connect', 'disconnect'].includes(body.action)) throw new Problem('Only the hub’s leadership can connect or disconnect Google.', 403);

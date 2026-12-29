@@ -201,7 +201,9 @@ email as the hub (`gmail.send`). It can't read the hub's inbox.
    select vault.create_secret('https://<project>.supabase.co/functions/v1/google', 'hubkeeper_function_url');
    select vault.create_secret('<the CRON_SECRET value>', 'hubkeeper_cron_secret');
    ```
-   Reminders go out at 15:00 UTC (7am in Seattle) for tasks due two days later.
+   Reminders go out at 15:00 UTC (7am in Seattle) for tasks due two days later. On Mondays the same run
+   also sends each project lead one summary of their projects' unfinished tasks that are overdue or due in
+   the next 7 days (nothing when nothing is due). Hubs can turn either off on Account > Notifications.
 
 To test locally without a real Google account, the function's Google addresses can be pointed at
 a stand-in with `GOOGLE_OAUTH_URL` and `GOOGLE_API_URL`.
@@ -306,6 +308,13 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
   category filled in) or marks it "Not hub income" (money raised for a partner, say; undo in Finance settings).
   When the hub login adds a win itself, a ticked "also add it to Finances" box does it in one step. Project leads
   can add wins but never see or change Finances. Needs `supabase/migrations/20270106000000_win_income.sql`.
+- **Project budgets** (optional): set on a project's page or in its form, compared with the expenses linked
+  to the project. Finances lists every project's budget, spending, what's left and income. Budgets are
+  stored with the finance settings, so project leads never see them.
+- **Quarterly email**: on the first day of each quarter of the hub's financial year, the nightly job emails
+  the hub's address (through Brevo) last quarter's totals and how many expenses lack a receipt. Only hubs
+  with entries get it; it can be turned off in Finance settings.
+  Budgets and the quarterly email need `supabase/migrations/20270107000000_budgets_reminders.sql`.
 - **Import** brings in a spreadsheet the hub already keeps (Excel, Google Sheets or CSV), one entry per row.
   Columns are matched automatically and can be changed: the main ones are Date, Money in, Money out (or one Amount
   column), Category, Vendor or donor, and Description or note, with Reference, Project and Notes under "More columns". Either one amount column (with an optional
@@ -316,6 +325,16 @@ global admins read them (`supabase/migrations/20270105000000_finances.sql`).
   no dates) is recognised too. Each line becomes one entry on a date the hub picks (the end of the period),
   in the category of the same name, with any group heading in its notes. The file's own Total rows are used to
   check the lines add up; with several amount columns (say 2025 and 2026), the hub picks which one.
+
+## Uptime and usage
+
+- **Uptime alerts**: a free UptimeRobot account (or similar) checks two addresses every 5 minutes and emails
+  when either stops answering: `https://hubkeeper.org` (the website) and
+  `https://<project>.supabase.co/rest/v1/rpc/health?apikey=<publishable key>` (the database; answers `"ok"`
+  and nothing else). The regular check also counts as activity, so a free Supabase project isn't paused
+  for being idle.
+- **Usage**: Cloudflare Web Analytics (Workers & Pages > hubkeeper-site > Metrics > Web Analytics) counts
+  page visits without cookies. The privacy policy mentions it.
 
 ## Other languages
 

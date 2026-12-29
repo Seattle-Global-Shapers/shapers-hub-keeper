@@ -404,7 +404,56 @@ const KIND = { in: 'Income', out: 'Expense' };
 const MONTHS = [...Array(12)].map((_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'long' }));
 const moneySet = () => ({ currency: S.moneySet?.currency || homeCurrency(), yearStart: S.moneySet?.yearStart || 1,
   opening: S.moneySet?.opening ?? null, openingDate: S.moneySet?.openingDate || '', categories: S.moneySet?.categories || null,
-  ...(S.moneyWins ? { dismissed: S.moneySet?.dismissed || [] } : {}) });
+  ...(S.moneyWins ? { dismissed: S.moneySet?.dismissed || [] } : {}),
+  ...(S.moneyBudgets ? { budgets: S.moneySet?.budgets || {}, quarterEmail: S.moneySet?.quarterEmail ?? true } : {}) });
+/* Project budgets: optional, set by the hub's main login, compared with the project's expenses in Finances.
+   Stored with the finance settings, so project leads never see them. */
+const budgetsOn = () => !S.lead && S.moneyBudgets && S.money;
+function projectMoney(pid) {
+  const es = (S.money || []).filter(e => e.project === pid), b = moneySet().budgets?.[pid];
+  return { budget: b == null ? null : +b, spent: total(es.filter(e => e.kind === 'out')), income: total(es.filter(e => e.kind === 'in')), n: es.length };
+}
+function budgetPanel(p) {
+  if (!budgetsOn()) return '';
+  const { budget, spent, income, n } = projectMoney(p.id);
+  if (budget === null && !n) return `<section class="panel" id="budget"><h2>Budget</h2><p class="mute">No budget set.</p>
+    <button class="btn ghost sm" data-act="budgetForm" data-id="${p.id}">${svg('plus')}Add a budget</button><p class="note">Optional. Only your hub’s main login sees budgets and spending; project leads don’t.</p></section>`;
+  const pct = budget ? Math.round(spent / budget * 100) : 0, over = budget !== null && spent > budget;
+  return `<section class="panel" id="budget"><h2>Budget</h2>
+    ${budget !== null ? `<div class="budgetline"><b>${cash(spent)}</b><span class="mute">spent of ${cash(budget)}</span></div>
+      <div class="track${over ? ' over' : ''}" role="img" aria-label="${pct}% of the budget spent"><i style="width:${Math.min(pct, 100)}%"></i></div>
+      <p class="note">${over ? `<b class="neg">${cash(spent - budget)} over budget</b>` : `${cash(budget - spent)} left (${pct}% spent)`}</p>`
+      : `<p>${cash(spent)} spent. <span class="mute">No budget set.</span></p>`}
+    ${income ? `<p class="note">${cash(income)} income recorded for this project.</p>` : ''}
+    <div class="bar" style="margin:8px 0 0"><button class="btn ghost sm" data-act="budgetForm" data-id="${p.id}">${budget === null ? `${svg('plus')}Add a budget` : 'Change budget'}</button>
+      ${n ? `<button class="linkbtn" data-act="projMoney" data-id="${p.id}">See in Finances</button>` : ''}</div>
+    <p class="note">From expenses linked to this project in Finances. Only your hub’s main login sees this.</p></section>`;
+}
+// Finances page: each project's budget against what it has spent, over the project's whole life
+function projectsMoney() {
+  if (!budgetsOn()) return '';
+  const rows = S.projects.map(p => ({ p, ...projectMoney(p.id) })).filter(x => x.budget !== null || x.n)
+    .sort((a, b) => (a.p.status === 'Completed') - (b.p.status === 'Completed') || a.p.name.localeCompare(b.p.name));
+  if (!rows.length) return '';
+  return `<section class="panel" id="projmoney"><h2>Projects</h2><p class="note">All time, from income and expenses linked to each project. Add or change a budget on the project’s page.</p>
+    <div class="tablewrap"><table class="stack mtable"><thead><tr><th>Project</th><th class="num">Budget</th><th class="num">Spent</th><th class="num">Left</th><th class="num">Income</th></tr></thead><tbody>
+    ${rows.map(x => `<tr><td><a href="#project-${x.p.id}">${esc(x.p.name)}</a>${x.p.status === 'Completed' ? ' <small class="mute">Completed</small>' : ''}</td>
+      <td class="num" data-label="Budget">${x.budget === null ? '<span class="mute">–</span>' : cash(x.budget)}</td><td class="num" data-label="Spent">${cash(x.spent)}</td>
+      <td class="num${x.budget !== null && x.spent > x.budget ? ' neg' : ''}" data-label="Left">${x.budget === null ? '<span class="mute">–</span>' : cash(x.budget - x.spent)}</td>
+      <td class="num pos" data-label="Income">${x.income ? cash(x.income) : '<span class="mute">–</span>'}</td></tr>`).join('')}</tbody></table></div></section>`;
+}
+function budgetForm(pid) {
+  const p = proj(pid), b = moneySet().budgets[pid];
+  open(`Budget for ${p.name}`, `<label>Budget (${esc(moneySet().currency)})<input name="budget" id="bf-amount" type="number" inputmode="decimal" step="0.01" min="0" max="999999999999" value="${b == null ? '' : (+b).toFixed(2)}" placeholder="Leave empty for no budget"></label>
+    <p class="note">What the hub plans to spend on this project. Expenses in Finances linked to the project count against it. Only your hub’s main login sees it.</p>`,
+  { ok: 'Save budget', cb: fd => {
+    const raw = String(fd.get('budget') || '').trim(), v = raw === '' ? null : Math.round(parseFloat(raw.replace(',', '.')) * 100) / 100;
+    if (v !== null && !(v >= 0)) { toast('The budget should be a number.'); return false; }
+    const budgets = { ...moneySet().budgets }; if (v === null) delete budgets[pid]; else budgets[pid] = v;
+    S.moneySet = { ...moneySet(), budgets }; render();
+    save(() => db.saveMoneySettings(S.moneySet, H()), v === null ? 'Budget removed' : 'Budget saved');
+  } });
+}
 /* Money raised in project wins, suggested as income. A win counts once it has an income entry linked to it
    or the hub marked it "Not hub income". Only the hub's main login sees any of this. */
 const winRaised = w => (w.figures || []).filter(f => f.k === 'money' && +f.n > 0);
@@ -533,6 +582,7 @@ function moneyView() {
       <div class="tablewrap"><table class="mmonths"><thead><tr><th>Month</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Difference</th></tr></thead>
       <tbody>${D.months.filter(x => x.i || x.o).slice(-24).reverse().map(x => `<tr><td>${fmt(x.mo + '-01', { month: 'short', year: 'numeric' })}</td><td class="num">${x.i ? cash(x.i) : '<span class="mute">–</span>'}</td><td class="num">${x.o ? cash(x.o) : '<span class="mute">–</span>'}</td><td class="num ${x.net < 0 ? 'neg' : ''}">${cash(x.net, true)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">Nothing recorded in this period.</td></tr>'}</tbody></table></div></section>
   </div>
+  ${projectsMoney()}
   ${moneyList(D)}`;
 };
 
@@ -624,11 +674,13 @@ function moneySettings() {
     <label class="full">Income categories<textarea name="catin" id="ms-catin" rows="6">${esc(cats('in').join('\n'))}</textarea></label>
     <label class="full">Expense categories<textarea name="catout" id="ms-catout" rows="8">${esc(cats('out').join('\n'))}</textarea></label>
     <p class="note full">One per line. Renaming or removing a category here doesn’t change entries already in it.</p>
+    ${S.moneyBudgets ? `<label class="check full"><input type="checkbox" name="quarterEmail" id="ms-quarter"${st.quarterEmail !== false ? ' checked' : ''}><span>Quarterly email<br><small class="mute">At the start of each quarter of your financial year, an email to ${esc(S.email || 'your hub’s login address')} with last quarter’s totals and any expenses missing a receipt.</small></span></label>` : ''}
     ${st.dismissed?.length ? `<p class="note full">${st.dismissed.length} project win${st.dismissed.length === 1 ? '' : 's'} with money raised ${st.dismissed.length === 1 ? 'is' : 'are'} marked “Not hub income”. <button type="button" class="linkbtn" data-act="winUndismiss">Suggest ${st.dismissed.length === 1 ? 'it' : 'them'} again</button></p>` : ''}</div>`,
   { ok: 'Save', cb: fd => {
     const list = k => [...new Set(String(fd.get(k) || '').split('\n').map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 60);
     const ob = String(fd.get('opening') || '').trim(), next = { currency: fd.get('currency'), yearStart: +fd.get('yearStart'),
-      opening: ob === '' ? null : Math.round(parseFloat(ob.replace(',', '.')) * 100) / 100, openingDate: fd.get('openingDate') || '', categories: { in: list('catin'), out: list('catout') }, ...(S.moneyWins ? { dismissed: moneySet().dismissed } : {}) };
+      opening: ob === '' ? null : Math.round(parseFloat(ob.replace(',', '.')) * 100) / 100, openingDate: fd.get('openingDate') || '', categories: { in: list('catin'), out: list('catout') }, ...(S.moneyWins ? { dismissed: moneySet().dismissed } : {}),
+      ...(S.moneyBudgets ? { budgets: moneySet().budgets, quarterEmail: fd.has('quarterEmail') } : {}) };
     if (next.opening !== null && isNaN(next.opening)) { toast('The opening balance should be a number.'); return false; }
     if (next.opening !== null && !next.openingDate) { toast('Add the date of the opening balance.'); return false; }
     S.moneySet = next;
@@ -1493,6 +1545,7 @@ VIEWS.project = id => {
   </div><div class="pcol pside">
     <section class="panel"><h2>About</h2><p>${esc(p.desc) || '<span class="mute">No description.</span>'}</p><hr>
       <h3 style="margin-bottom:10px">Team</h3><div class="chips">${p.team.map(m => S.lead ? `<span class="chipm">${av(m)}${esc(name(m))}</span>` : `<a class="chipm" href="#member-${m}">${av(m)}${esc(name(m))}</a>`).join('')}</div></section>
+    ${budgetPanel(p)}
     <section class="panel"><h2>Meetings</h2>${meets.map(e => `<button class="li" data-act="viewEvent" data-id="${e.id}" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer">${dateBox(e.date)}<span class="t"><b>${esc(e.title)}</b><small>${time12(e.start)}</small></span></button>`).join('') || '<p class="mute">No meetings scheduled.</p>'}</section>
     <section class="panel"><h2>Status history</h2><ul class="timeline">${[...p.history].reverse().map(h => `<li><b>${h.from ? `${esc(h.from)} → ${esc(h.to)}` : `Created as ${esc(h.to)}`}</b><br><small class="mute">${fmt(h.date)}</small></li>`).join('')}</ul></section>
   </div></div>`;
@@ -1599,7 +1652,7 @@ VIEWS.account = () => {
       <div class="bar" style="margin:14px 0 0"><button class="btn" data-act="gConnect"${GOOGLE_ID ? '' : ' disabled'}>Connect Google</button></div>`}</section>
     <section class="panel"><h2>Email notifications</h2>
       <p class="note" style="margin-bottom:12px">${h.google ? `Emails are sent from ${esc(h.google)}` : 'Emails are sent from your hub’s Gmail once Google is connected (above)'}, so members can reply straight to the hub. These are the defaults; each form also has its own “Notify by email” box.</p>
-      ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${S.notif[k] ? ' checked' : ''}>${l}</label>`).join('')}
+      ${[['added', 'When someone is added to a project'], ['assigned', 'When someone is assigned a task'], ['reminder', 'Reminder 2 days before a task is due'], ['leadweek', 'Monday summary to each project lead of tasks due that week']].map(([k, l]) => `<label class="check" style="font-weight:400;margin-bottom:10px"><input type="checkbox" id="n-${k}" data-change="notif" data-k="${k}"${(k === 'leadweek' ? S.notif[k] !== false : S.notif[k]) ? ' checked' : ''}>${l}</label>`).join('')}
 </section>
     <section class="panel"><h2>Your hub’s data</h2>
       <p class="note" style="margin-bottom:12px">Download everything as an Excel spreadsheet (it opens in Google Sheets and Numbers too): members, attendance, events, projects and tasks, one sheet each. Handy for reports, handovers, or keeping your own copy.</p>
@@ -1714,19 +1767,24 @@ function projectForm(id) {
     <label class="full">Project name<input id="pf-name" name="name" value="${esc(p.name)}" required></label>
     ${S.lead ? `<label>Lead<input value="${esc(name(p.lead))}" disabled><input type="hidden" name="lead" value="${esc(p.lead)}"></label>` : `<label>Lead<select id="pf-lead" name="lead">${opts(ms.map(m => [m.id, m.name]), p.lead)}</select></label>`}
     <label>Due date<input id="pf-due" name="due" type="date" value="${esc(p.due)}"></label>
-    <label class="full">Description<textarea id="pf-desc" name="desc">${esc(p.desc)}</textarea></label></div>
+    <label class="full">Description<textarea id="pf-desc" name="desc">${esc(p.desc)}</textarea></label>
+    ${budgetsOn() ? `<label>Budget (${esc(moneySet().currency)}, optional)<input id="pf-budget" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${id && moneySet().budgets[id] != null ? (+moneySet().budgets[id]).toFixed(2) : ''}"><small class="mute">Only your hub’s main login sees it</small></label>` : ''}</div>
     <div><b style="font-size:14px">Team</b><div class="checks">${ms.map(m => `<label><input type="checkbox" name="team" value="${m.id}"${p.team.includes(m.id) ? ' checked' : ''}>${esc(m.name)}</label>`).join('')}</div></div>
     <label class="check"><input type="checkbox" id="pf-notify" name="notify"${S.notif.added ? ' checked' : ''}><span>Notify by email<br><small class="mute">People newly added to the team get an email with the project description, lead and due date.</small></span></label>
     ${S.lead ? '' : `<label class="check"><input type="checkbox" id="pf-invite" name="invite" checked><span>Invite a new lead to Hubkeeper<br><small class="mute">If the lead changes, they get an email with a link to create their project lead account.</small></span></label>`}`,
     { ok: id ? 'Save' : 'Create project', cb: fd => {
       const d = { name: fd.get('name'), lead: fd.get('lead'), due: fd.get('due'), desc: fd.get('desc'), team: fd.getAll('team') };
+      const braw = budgetsOn() ? String(fd.get('budget') || '').trim() : null, bv = braw ? Math.round(parseFloat(braw.replace(',', '.')) * 100) / 100 : null;
+      if (braw && !(bv >= 0)) { toast('The budget should be a number.'); return false; }
       if (d.lead && !d.team.includes(d.lead)) d.team.unshift(d.lead);
       const added = d.team.filter(m => !p.team.includes(m));
       let pr = proj(id);
       if (pr) Object.assign(pr, d);
       else { pr = { id: uid(), status: 'Planning', tasks: [], history: [{ date: today(), to: 'Planning' }], ...d }; S.projects.push(pr); location.hash = 'project-' + pr.id; }
       // A new project gets its own folder in the database, so fetch the folders again afterwards
-      save(async () => { await db.saveProject(pr, H()); if (!id) S.folders = await db.loadFolders(H()); });
+      const budgets = budgetsOn() && { ...moneySet().budgets }, bOld = budgets ? budgets[pr.id] ?? null : null;
+      if (budgets) { if (bv === null) delete budgets[pr.id]; else budgets[pr.id] = bv; S.moneySet = { ...moneySet(), budgets }; }
+      save(async () => { await db.saveProject(pr, H()); if (!id) S.folders = await db.loadFolders(H()); if (budgets && bOld !== bv) await db.saveMoneySettings(S.moneySet, H()); });
       // A new lead gets the invite to create their account (which also tells them about the project)
       const invite = fd.has('invite') && d.lead && d.lead !== p.lead && pr.status !== 'Completed' && mem(d.lead);
       if (invite) sendEmails([d.lead], `You’re invited to Hubkeeper as lead of ${d.name}`, leadInviteText(pr, mem(d.lead)));
@@ -2796,6 +2854,8 @@ const A = {
     location.hash = 'projects';
   }),
   winForm: d => winForm(d.p, d.w),
+  budgetForm: d => budgetForm(d.id),
+  projMoney: d => { Object.assign(S.ui, { mperiod: 'all', mkind: 'all', mcat: '', mq: proj(d.id)?.name || '' }); goto('money'); },
   winIncome: d => { const x = winsToRecord().find(x => x.w.id === d.w); if (!x) return;
     moneyForm({ kind: 'in', prefill: { ...winEntry(x.w, x.p, x.amount || ''), ...(x.other.length ? { notes: `Money raised: ${x.other.map(f => money(f.n, f.cur)).join(', ')}, from the project win “${x.w.title}” in ${x.p.name}.` } : {}) } }); },
   winNotIncome: d => { const st = moneySet(); S.moneySet = { ...st, dismissed: [...st.dismissed, d.w] }; render();

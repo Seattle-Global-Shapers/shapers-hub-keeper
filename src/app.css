@@ -653,3 +653,5 @@ table.mmonths{width:100%;font-size:14px}
 .winmoney .num{text-align:right;font-weight:700;white-space:nowrap}.winmoney .num small{display:block;font-weight:400}
 .winmoney .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:700px){.winmoney li{flex-wrap:wrap}.winmoney .acts{width:100%;justify-content:flex-start}}
+.budgetline{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}.budgetline b{font-size:24px}
+.track.over i{background:var(--bad)}

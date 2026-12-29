@@ -18,7 +18,7 @@
 <body>
 <p><a href="/">← Hubkeeper</a></p>
 <h1>Privacy policy</h1>
-<p class="mute">Last updated 27 December 2026</p>
+<p class="mute">Last updated 29 December 2026</p>
 
 <p>Hubkeeper (hubkeeper.org) is a free tool that Global Shapers hubs use to run their hub: members,
 attendance, projects, events, documents and messages between hubs. It is run by volunteers of the
@@ -58,7 +58,8 @@ hub to allow two things, and Hubkeeper uses them only as described here:</p>
     and Google emails the invitations. Hubkeeper reads back only the events it created, to show
     which guests have replied yes, maybe or no. It doesn’t read, change or delete any other event.</li>
   <li><b>Sending email</b>. Hubkeeper sends the notifications the hub has switched on (someone added
-    to a project, assigned a task, or reminded two days before a task is due) from the hub’s
+    to a project, assigned a task, reminded two days before a task is due, or, for project leads, a Monday
+    summary of their projects’ tasks due that week) from the hub’s
     Gmail address, only to the hub’s own members. Hubkeeper cannot read, search or delete
     anything in the hub’s Gmail.</li>
 </ul>
@@ -102,13 +103,16 @@ services below that run Hubkeeper, or where the law requires it.</p>
 <p>Hubkeeper’s database and sign-in are provided by Supabase, hosted in the United States. The website
 is served by Cloudflare. Sign-in emails (confirming an email address, resetting a password) are sent
 by Brevo, which receives only the recipient’s email address and the message. Brevo also sends
-Hubkeeper’s own notices (a confirmation when a hub asks to be deleted, and error alerts to the global admins). Files uploaded to Documents,
+Hubkeeper’s own notices (a confirmation when a hub asks to be deleted, error alerts to the global admins, and, for hubs
+that use Finances, a short email to the hub’s own address at the start of each quarter with last quarter’s totals, which the hub can turn off). Files uploaded to Documents,
 and receipts uploaded to Finances, are stored privately with Cloudflare R2, and in Hubkeeper only the hub that uploaded them can open them.
 The exception is a file the hub attaches to an event: the invite includes a link to it, and anyone with
 that link can open the file for as long as it stays attached to the event. Removing it from the event,
 or deleting it, ends the link.
 To show the weather and place hubs on the map, the hub’s city and country are looked up with
 Open-Meteo, a free weather service; like any website, it also sees the visitor’s internet address.
+Cloudflare Web Analytics counts visits to pages, to show which parts of Hubkeeper are used. It sets no cookies,
+doesn’t follow anyone across websites, and doesn’t record names, email addresses or anything a hub has entered.
 Information is sent over encrypted connections.</p>
 <p>The volunteers who manage Hubkeeper’s accounts with these providers can technically reach stored
 information. They only do so when a hub asks for help, or for security or legal reasons.</p>
