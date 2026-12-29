@@ -1637,13 +1637,13 @@ VIEWS.account = () => {
       <div class="logobox" style="margin-top:12px"><label class="btn ghost" for="coverUp" style="font-size:16px">${svg('upload')}${h.cover ? 'Change photo' : 'Upload photo'}</label><input type="file" id="coverUp" accept="image/*" hidden>
       ${h.cover ? `<button class="btn ghost danger" data-act="coverRemove">Remove</button>` : ''}</div>
       <p class="note" style="margin-top:10px">For a sharp banner, use a wide (landscape) photo at least <b>2400 × 800 pixels</b>, such as one straight from a phone or camera. Small or cropped images, like ones saved from social media, look blurry. Only your hub sees it.</p></section>
-  </div>
-  <div class="stack-y">
     <section class="panel"><h2>Colour theme</h2>
       <div class="themes">${THEMES.map((x, i) => `<button class="theme${x.side === t.side && x.accent === t.accent ? ' on' : ''}" data-act="preset" data-i="${i}" aria-pressed="${x.side === t.side && x.accent === t.accent}"><span class="sw"><i style="background:${x.side}"></i><i style="background:${x.accent}"></i></span><span>${x.name}</span></button>`).join('')}</div>
       <hr><h3 style="margin-bottom:10px">Custom colours</h3>
       <div class="fields"><label>Sidebar<input type="color" id="c-side" value="${esc(t.side)}" data-live="side"></label><label>Accent<input type="color" id="c-accent" value="${esc(t.accent)}" data-live="accent"></label></div>
       <p class="note" style="margin-top:10px">Pick your city’s or country’s colours. Text colour adjusts automatically so it stays readable.</p></section>
+  </div>
+  <div class="stack-y">
     <section class="panel"><h2>Google Calendar and Gmail</h2>
       ${h.google ? `<p>Connected to <b>${esc(h.google)}</b>.</p>
       <p class="note">Events go into this account’s Google Calendar with a Meet link, Google emails the invites, and guests’ replies show in Hubkeeper. Notification emails are sent from this address, so members can reply straight to the hub.</p>
