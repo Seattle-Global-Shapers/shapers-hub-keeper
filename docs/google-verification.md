@@ -1,5 +1,8 @@
 # Google verification for Calendar and Gmail
 
+**Done:** Google verified both permissions and the branding (with the logo) in January 2027. Keep this page
+for reference: changing the scopes, app name or logo, or the privacy policy's Google section, may need a new review.
+
 Until Google verifies Hubkeeper's two sensitive permissions, a hub connecting Google sees
 "Google hasn't verified this app", and at most 100 accounts can connect. Sign-in with Google
 isn't affected. This page has everything to submit, in the order to do it.
